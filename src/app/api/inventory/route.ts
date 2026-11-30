@@ -36,10 +36,32 @@ export async function POST(req: Request) {
       ? Number(targetSellingPriceIQD)
       : Number(unitCostIQD);
     const totalCostIQD = Number(quantity) * Number(unitCostIQD);
-    const invoiceId = purchaseInvoiceId || `PUR-${Math.floor(100 + Math.random() * 900)}`;
+    const explicitInvoiceId = purchaseInvoiceId && String(purchaseInvoiceId).trim() ? String(purchaseInvoiceId).trim() : '';
     const finalSku = sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const result = await db.transaction(async (tx) => {
+      // Resolve next clean sequential purchase voucher number (1, 2, 3, 4...) when not explicitly provided
+      let invoiceId = explicitInvoiceId;
+      if (!invoiceId) {
+        try {
+          const recentPurchases = await tx
+            .select({ referenceNo: ledgerTransactions.referenceNo })
+            .from(ledgerTransactions)
+            .where(eq(ledgerTransactions.type, 'PURCHASE_INVENTORY'))
+            .limit(500);
+          let maxPurNum = 0;
+          for (const t of recentPurchases) {
+            const raw = String(t.referenceNo || '').trim();
+            if (/^\d+$/.test(raw)) {
+              const n = parseInt(raw, 10);
+              if (!isNaN(n) && n > 0 && n < 1000 && n > maxPurNum) maxPurNum = n;
+            }
+          }
+          invoiceId = String(maxPurNum + 1);
+        } catch {
+          invoiceId = '1';
+        }
+      }
       // 1. Identify wallet
       let targetWallet;
       let ownerName = 'صندوق الشركة الرئيسي';

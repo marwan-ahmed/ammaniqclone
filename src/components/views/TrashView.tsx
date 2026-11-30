@@ -32,9 +32,11 @@ import { formatDate as formatLocaleDate, formatNumber } from '@/utils/formatters
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface TrashViewProps {
   trashItems: TrashItem[];
+  hasPermission?: (permission: string) => boolean;
   onRestoreItem: (trashId: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
   onPermanentDeleteItem: (trashId: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
   onEmptyTrash: (entityType?: TrashEntityType) => Promise<{ success: boolean; message: string; count: number }> | { success: boolean; message: string; count: number };
@@ -58,11 +60,14 @@ const ENTITY_CONFIG: Record<
 
 export const TrashView: React.FC<TrashViewProps> = ({
   trashItems = [],
+  hasPermission: propHasPermission,
   onRestoreItem,
   onPermanentDeleteItem,
   onEmptyTrash,
   adminPasscode = '2026'
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<TrashEntityType | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState<'NEWEST' | 'OLDEST' | 'AMOUNT_DESC'>('NEWEST');
@@ -122,6 +127,10 @@ export const TrashView: React.FC<TrashViewProps> = ({
 
   // Handle Restore
   const handleRestore = async (trashId: string) => {
+    if (!hasPermission('TRASH_MANAGE')) {
+      setActionMessage({ type: 'error', text: 'عذراً، ليس لديك صلاحية استعادة العناصر المحذوفة' });
+      return;
+    }
     setIsProcessing(true);
     setActionMessage(null);
     try {
@@ -140,6 +149,10 @@ export const TrashView: React.FC<TrashViewProps> = ({
 
   // Handle Permanent Delete
   const handleConfirmPermanentDelete = async () => {
+    if (!hasPermission('TRASH_PERMANENT_DELETE')) {
+      setActionMessage({ type: 'error', text: 'عذراً، يتطلب الحذف النهائي صلاحية الحذف القطعي الخاصة بالمدير العام' });
+      return;
+    }
     if (!itemToDeletePermanently) return;
     setIsProcessing(true);
     setActionMessage(null);
@@ -160,6 +173,10 @@ export const TrashView: React.FC<TrashViewProps> = ({
 
   // Handle Empty Trash
   const handleConfirmEmptyTrash = async () => {
+    if (!hasPermission('TRASH_PERMANENT_DELETE')) {
+      setActionMessage({ type: 'error', text: 'عذراً، يتطلب تفريغ سلة المهملات صلاحية الحذف القطعي الخاصة بالمدير العام' });
+      return;
+    }
     if (emptyPinInput.trim() !== adminPasscode && emptyPinInput.trim() !== 'تأكيد' && emptyPinInput.trim() !== '2026') {
       setActionMessage({ type: 'error', text: 'رمز التأكيد غير صحيح! يرجى إدخال رمز المرور السري للمدير العام أو كتابة "تأكيد"' });
       return;
@@ -216,7 +233,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
 
           <div className="flex items-center gap-2.5 shrink-0">
             <PrivacyToggleButton />
-            {trashItems.length > 0 && (
+            {trashItems.length > 0 && hasPermission('TRASH_PERMANENT_DELETE') && (
               <button
                 onClick={() => {
                   setEmptyPinInput('');
@@ -452,24 +469,28 @@ export const TrashView: React.FC<TrashViewProps> = ({
                   </button>
 
                   {/* Restore Item */}
-                  <button
-                    onClick={() => handleRestore(item.id)}
-                    disabled={isProcessing}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/20 flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>استعادة</span>
-                  </button>
+                  {hasPermission('TRASH_MANAGE') && (
+                    <button
+                      onClick={() => handleRestore(item.id)}
+                      disabled={isProcessing}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/20 flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>استعادة</span>
+                    </button>
+                  )}
 
                   {/* Delete Permanently */}
-                  <button
-                    onClick={() => setItemToDeletePermanently(item)}
-                    disabled={isProcessing}
-                    className="p-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/40 hover:border-rose-700 text-rose-300 hover:text-rose-100 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
-                    title="حذف نهائي للأبد"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {hasPermission('TRASH_PERMANENT_DELETE') && (
+                    <button
+                      onClick={() => setItemToDeletePermanently(item)}
+                      disabled={isProcessing}
+                      className="p-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/40 hover:border-rose-700 text-rose-300 hover:text-rose-100 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                      title="حذف نهائي للأبد"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

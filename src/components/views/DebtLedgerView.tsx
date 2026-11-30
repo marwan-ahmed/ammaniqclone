@@ -28,18 +28,22 @@ import {
 } from '@/utils/debtLedger';
 import { AddDebtorModal } from '@/components/views/AddDebtorModal';
 import { DebtorTableSection } from '@/components/views/DebtorTableSection';
+import { usePermissions } from '@/context/PermissionContext';
 
 const STORAGE_KEY = 'aman_standalone_debt_ledger_v2';
 const PAGE_SIZE = 10;
 
 interface DebtLedgerViewProps {
   store?: SimulationStore;
+  hasPermission?: (permission: string) => boolean;
   onPaySchedule?: unknown;
   onAddDirectDebt?: unknown;
   onLock?: () => void;
 }
 
-export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock }) => {
+export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock, hasPermission: propHasPermission }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const [accounts, setAccounts] = useState<DebtorAccount[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -262,14 +266,16 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock }) => {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setIsAddModalOpen(true)}
-            className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-600/25 transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة</span>
-          </button>
+          {hasPermission('DEBT_LEDGER_MANAGE') && (
+            <button
+              type="button"
+              onClick={() => setIsAddModalOpen(true)}
+              className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-emerald-600/25 transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة</span>
+            </button>
+          )}
         </div>
       </div>
 

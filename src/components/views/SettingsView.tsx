@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Settings,
   ShieldCheck,
@@ -17,7 +17,6 @@ import {
   Rocket,
   RefreshCw,
   X,
-  DatabaseZap,
   CheckCircle2,
   ShieldAlert,
   Server,
@@ -45,12 +44,16 @@ import { formatNumber, formatIQD, formatUSD, formatDateTime } from '@/utils/form
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { validateBackupData, BackupValidationResult } from '@/utils/backup';
 import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface SettingsViewProps {
   adminPasscode?: string;
+  resetPasscode?: string;
+  hasPermission?: (permission: string) => boolean;
   onChangeAdminPasscode?: (newPasscode: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
+  onChangeResetPasscode?: (newPasscode: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
   onClearDemoData?: () => { success: boolean; message: string };
-  onResetDatabase?: () => Promise<{ success: boolean; message: string }>;
+  onResetDatabase?: (passcode: string) => Promise<{ success: boolean; message: string }>;
   numberingResetEpoch?: string | null;
   onResetNumbering?: (passcode: string) => Promise<{ success: boolean; message: string }>;
   onLock?: () => void;
@@ -60,7 +63,10 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   adminPasscode = '2026',
+  resetPasscode = '2026',
+  hasPermission: propHasPermission,
   onChangeAdminPasscode,
+  onChangeResetPasscode,
   onClearDemoData,
   onResetDatabase,
   numberingResetEpoch,
@@ -69,6 +75,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   companyProfile,
   onSaveCompanyProfile
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
+  const canManageSettings = hasPermission('SETTINGS_MANAGE');
   const [currentPinInput, setCurrentPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
@@ -76,25 +85,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showNewPin, setShowNewPin] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isSavingPin, setIsSavingPin] = useState(false);
+
+  // Reset Passcode State (كلمة مرور تصفير قاعدة البيانات)
+  const [currentResetPinInput, setCurrentResetPinInput] = useState('');
+  const [newResetPinInput, setNewResetPinInput] = useState('');
+  const [confirmResetPinInput, setConfirmResetPinInput] = useState('');
+  const [showCurrentResetPin, setShowCurrentResetPin] = useState(false);
+  const [showNewResetPin, setShowNewResetPin] = useState(false);
+  const [resetPinMsg, setResetPinMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isSavingResetPin, setIsSavingResetPin] = useState(false);
+
+  // DB Wipe Modal State
   const [isWipeModalOpen, setIsWipeModalOpen] = useState(false);
+  const [wipePasscodeInput, setWipePasscodeInput] = useState('');
+  const [showWipePasscode, setShowWipePasscode] = useState(false);
+  const [wipeError, setWipeError] = useState<string | null>(null);
   const [isDbResetLoading, setIsDbResetLoading] = useState(false);
 
   // Company Profile State (for A4 reports & official documents header)
-  const [profileCompanyName, setProfileCompanyName] = useState(companyProfile?.companyName || DEFAULT_COMPANY_REPORT_PROFILE.companyName);
-  const [profileCompanyAddress, setProfileCompanyAddress] = useState(companyProfile?.companyAddress || DEFAULT_COMPANY_REPORT_PROFILE.companyAddress);
-  const [profileCompanyPhone, setProfileCompanyPhone] = useState(companyProfile?.companyPhone || DEFAULT_COMPANY_REPORT_PROFILE.companyPhone);
-  const [profileCompanyActivity, setProfileCompanyActivity] = useState(companyProfile?.companyActivity || DEFAULT_COMPANY_REPORT_PROFILE.companyActivity || '');
-  const [profileManagerName, setProfileManagerName] = useState(companyProfile?.managerName || DEFAULT_COMPANY_REPORT_PROFILE.managerName || '');
+  const [profileCompanyName, setProfileCompanyName] = useState(companyProfile?.companyName ?? DEFAULT_COMPANY_REPORT_PROFILE.companyName);
+  const [profileCompanyAddress, setProfileCompanyAddress] = useState(companyProfile?.companyAddress ?? DEFAULT_COMPANY_REPORT_PROFILE.companyAddress);
+  const [profileCompanyPhone, setProfileCompanyPhone] = useState(companyProfile?.companyPhone ?? DEFAULT_COMPANY_REPORT_PROFILE.companyPhone);
+  const [profileCompanyActivity, setProfileCompanyActivity] = useState(companyProfile?.companyActivity ?? DEFAULT_COMPANY_REPORT_PROFILE.companyActivity ?? '');
+  const [profileManagerName, setProfileManagerName] = useState(companyProfile?.managerName ?? DEFAULT_COMPANY_REPORT_PROFILE.managerName ?? '');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     if (companyProfile) {
-      if (companyProfile.companyName) setProfileCompanyName(companyProfile.companyName);
-      if (companyProfile.companyAddress) setProfileCompanyAddress(companyProfile.companyAddress);
-      if (companyProfile.companyPhone) setProfileCompanyPhone(companyProfile.companyPhone);
-      if (companyProfile.companyActivity) setProfileCompanyActivity(companyProfile.companyActivity);
-      if (companyProfile.managerName) setProfileManagerName(companyProfile.managerName);
+      if (companyProfile.companyName !== undefined) setProfileCompanyName(companyProfile.companyName);
+      if (companyProfile.companyAddress !== undefined) setProfileCompanyAddress(companyProfile.companyAddress);
+      if (companyProfile.companyPhone !== undefined) setProfileCompanyPhone(companyProfile.companyPhone);
+      if (companyProfile.companyActivity !== undefined) setProfileCompanyActivity(companyProfile.companyActivity);
+      if (companyProfile.managerName !== undefined) setProfileManagerName(companyProfile.managerName);
     }
   }, [companyProfile]);
 
@@ -191,10 +214,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const payload: CompanyReportProfile = {
         companyName: profileCompanyName.trim(),
-        companyAddress: profileCompanyAddress.trim() || DEFAULT_COMPANY_REPORT_PROFILE.companyAddress,
-        companyPhone: profileCompanyPhone.trim() || DEFAULT_COMPANY_REPORT_PROFILE.companyPhone,
-        companyActivity: profileCompanyActivity.trim() || DEFAULT_COMPANY_REPORT_PROFILE.companyActivity,
-        managerName: profileManagerName.trim() || DEFAULT_COMPANY_REPORT_PROFILE.managerName,
+        companyAddress: profileCompanyAddress.trim(),
+        companyPhone: profileCompanyPhone.trim(),
+        companyActivity: profileCompanyActivity.trim(),
+        managerName: profileManagerName.trim(),
       };
 
       if (onSaveCompanyProfile) {
@@ -210,15 +233,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ companyProfile: payload })
         });
-        const data = await res.json();
-        if (data.success) {
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
           setProfileMsg({ type: 'success', text: data.message || 'تم حفظ بيانات وهوية الشركة بنجاح' });
         } else {
-          setProfileMsg({ type: 'error', text: data.message || 'تعذر حفظ بيانات الشركة' });
+          setProfileMsg({ type: 'error', text: data?.message || 'تعذر حفظ بيانات الشركة' });
         }
       }
-    } catch (err: any) {
-      setProfileMsg({ type: 'error', text: err?.message || 'حدث خطأ أثناء حفظ بيانات الشركة' });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ بيانات الشركة';
+      setProfileMsg({ type: 'error', text: message });
     } finally {
       setIsSavingProfile(false);
     }
@@ -321,21 +345,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  // Close modal on Escape key
+  // Stable refs for escape key modal closing (updated inside effect to comply with React 19 ref rules)
+  const isDbResetLoadingRef = useRef(isDbResetLoading);
+  const isRestoringBackupRef = useRef(isRestoringBackup);
+  useEffect(() => {
+    isDbResetLoadingRef.current = isDbResetLoading;
+    isRestoringBackupRef.current = isRestoringBackup;
+  }, [isDbResetLoading, isRestoringBackup]);
+
+  // Close modals on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setIsWipeModalOpen(false);
-        if (!isRestoringBackup) {
+        if (!isDbResetLoadingRef.current) {
+          setIsWipeModalOpen(false);
+        }
+        if (!isRestoringBackupRef.current) {
           setIsRestoreModalOpen(false);
         }
+        setIsNumberingModalOpen(false);
       }
     };
-    if (isWipeModalOpen || isRestoreModalOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
-    }
-  }, [isWipeModalOpen, isRestoreModalOpen, isRestoringBackup]);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const handleUpdatePin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -380,6 +413,96 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMsg({ type: 'error', text: err?.message || 'حدث خطأ أثناء حفظ كلمة السر في قاعدة البيانات' });
     } finally {
       setIsSavingPin(false);
+    }
+  };
+
+  const handleUpdateResetPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetPinMsg(null);
+
+    const cleanCurrent = currentResetPinInput.trim();
+    const cleanNew = newResetPinInput.trim();
+    const cleanConfirm = confirmResetPinInput.trim();
+
+    // Verify current reset PIN strictly against active resetPasscode
+    if (cleanCurrent !== resetPasscode) {
+      setResetPinMsg({ type: 'error', text: 'كلمة مرور التصفير الحالية غير صحيحة. يرجى إدخال كلمة المرور المعتمدة حالياً.' });
+      return;
+    }
+
+    if (!cleanNew || cleanNew.length < 4) {
+      setResetPinMsg({ type: 'error', text: 'كلمة مرور التصفير الجديدة يجب أن تتكون من 4 خانات على الأقل.' });
+      return;
+    }
+
+    if (cleanNew !== cleanConfirm) {
+      setResetPinMsg({ type: 'error', text: 'تأكيد كلمة المرور الجديدة غير متطابق مع الرمز المدخل.' });
+      return;
+    }
+
+    setIsSavingResetPin(true);
+    try {
+      if (onChangeResetPasscode) {
+        const res = await onChangeResetPasscode(cleanNew);
+        if (res.success) {
+          setResetPinMsg({ type: 'success', text: res.message || 'تم حفظ كلمة مرور تصفير البيانات الجديدة بنجاح في قاعدة البيانات' });
+          setCurrentResetPinInput('');
+          setNewResetPinInput('');
+          setConfirmResetPinInput('');
+        } else {
+          setResetPinMsg({ type: 'error', text: res.message || 'تعذر حفظ كلمة مرور تصفير البيانات الجديدة' });
+        }
+      } else {
+        setResetPinMsg({ type: 'success', text: 'تم تحديث كلمة مرور تصفير البيانات بنجاح' });
+      }
+    } catch (err: any) {
+      setResetPinMsg({ type: 'error', text: err?.message || 'حدث خطأ أثناء حفظ كلمة مرور التصفير في قاعدة البيانات' });
+    } finally {
+      setIsSavingResetPin(false);
+    }
+  };
+
+  const handleConfirmWipeData = async () => {
+    setWipeError(null);
+    const cleanPass = wipePasscodeInput.trim();
+
+    if (!cleanPass) {
+      setWipeError('يرجى إدخال كلمة مرور التصفير للتأكيد');
+      return;
+    }
+
+    if (cleanPass !== resetPasscode) {
+      setWipeError('كلمة مرور التصفير غير صحيحة! يرجى إدخال كلمة المرور المعتمدة.');
+      return;
+    }
+
+    setIsDbResetLoading(true);
+    try {
+      if (onResetDatabase) {
+        const dbRes = await onResetDatabase(cleanPass);
+        if (dbRes.success) {
+          alert('✅ ' + dbRes.message);
+          setIsWipeModalOpen(false);
+          setWipePasscodeInput('');
+          setWipeError(null);
+        } else {
+          setWipeError(dbRes.message || 'تعذر تصفير قاعدة البيانات');
+        }
+      } else if (onClearDemoData) {
+        const res = onClearDemoData();
+        if (res.success) {
+          alert('✅ ' + res.message);
+          setIsWipeModalOpen(false);
+          setWipePasscodeInput('');
+          setWipeError(null);
+        } else {
+          setWipeError(res.message);
+        }
+      }
+    } catch (err: any) {
+      setWipeError('❌ تعذر تصفير قاعدة البيانات: ' + (err?.message || 'خطأ غير معروف'));
+    } finally {
+      setIsDbResetLoading(false);
     }
   };
 
@@ -526,30 +649,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setRestorePasscodeInput('');
     setRestoreError(null);
     setRestoreSuccess(false);
-  };
-
-  const handleConfirmWipeData = async () => {
-    setIsDbResetLoading(true);
-    try {
-      if (onResetDatabase) {
-        const dbRes = await onResetDatabase();
-        if (dbRes.success) {
-          alert('✅ ' + dbRes.message);
-        } else {
-          alert('⚠️ ' + dbRes.message);
-        }
-      } else if (onClearDemoData) {
-        const res = onClearDemoData();
-        if (res.success) {
-          alert('✅ ' + res.message);
-        }
-      }
-    } catch (err: any) {
-      alert('❌ تعذر تصفير قاعدة البيانات: ' + err.message);
-    } finally {
-      setIsDbResetLoading(false);
-      setIsWipeModalOpen(false);
-    }
   };
 
   return (
@@ -718,6 +817,142 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <>
                   <Lock className="w-4 h-4" />
                   <span>حفظ كلمة المرور في قاعدة البيانات</span>
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+
+        {/* Reset Security Passcode Box */}
+        <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 space-y-4 shadow-xl relative overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center">
+                <Key className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-bold text-white text-sm">كلمة مرور تصفير قاعدة البيانات المركزية</h2>
+                <p className="text-[11px] text-slate-400">الرمز المعتمد حصراً لتأكيد عمليات مسح وتصفير السجلات</p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 text-[11px] font-bold border border-amber-500/20 flex items-center gap-1">
+              <ShieldAlert className="w-3 h-3" />
+              <span>أمان التصفير</span>
+            </span>
+          </div>
+
+          <div className="bg-slate-950/70 p-3.5 rounded-2xl border border-slate-800/80 space-y-1">
+            <p className="text-xs text-slate-300 font-semibold leading-relaxed">
+              تُطلب كلمة المرور هذه (الافتراضي: <strong>2026</strong>) كإجراء حماية إلزامي فائق الحساسية عند تصفير البيانات وإعادة تهيئة الجداول بنقطة بداية نظيفة.
+            </p>
+            <p className="text-[11px] text-slate-500 font-mono">
+              الرمز المحفوظ حالياً في قاعدة البيانات: <strong className="text-amber-400 font-mono">••••</strong>
+            </p>
+          </div>
+
+          {resetPinMsg && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2.5 animate-in zoom-in-95 duration-200 ${
+                resetPinMsg.type === 'success'
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+              }`}
+            >
+              {resetPinMsg.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span className="leading-relaxed">{resetPinMsg.text}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateResetPin} className="space-y-3.5 text-xs">
+            <div className="space-y-1.5 text-right">
+              <label className="text-slate-300 font-semibold flex items-center justify-between">
+                <span className="flex items-center gap-1">
+                  <Key className="w-3.5 h-3.5 text-slate-400" />
+                  <span>كلمة مرور التصفير الحالية *</span>
+                </span>
+                <span className="text-[10px] text-slate-500 font-mono">(الافتراضي: 2026)</span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showCurrentResetPin ? 'text' : 'password'}
+                  required
+                  value={currentResetPinInput}
+                  onChange={(e) => {
+                    setCurrentResetPinInput(e.target.value);
+                    if (resetPinMsg) setResetPinMsg(null);
+                  }}
+                  placeholder="أدخل كلمة مرور التصفير الحالية..."
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 font-mono text-xs transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentResetPin(!showCurrentResetPin)}
+                  className="absolute left-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                >
+                  {showCurrentResetPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5 text-right">
+                <label className="text-slate-300 font-semibold">كلمة مرور التصفير الجديدة *</label>
+                <div className="relative">
+                  <input
+                    type={showNewResetPin ? 'text' : 'password'}
+                    required
+                    value={newResetPinInput}
+                    onChange={(e) => {
+                      setNewResetPinInput(e.target.value);
+                      if (resetPinMsg) setResetPinMsg(null);
+                    }}
+                    placeholder="الرمز الجديد (4 خانات+)"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 font-mono text-xs transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewResetPin(!showNewResetPin)}
+                    className="absolute left-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                  >
+                    {showNewResetPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 text-right">
+                <label className="text-slate-300 font-semibold">تأكيد كلمة المرور الجديدة *</label>
+                <input
+                  type={showNewResetPin ? 'text' : 'password'}
+                  required
+                  value={confirmResetPinInput}
+                  onChange={(e) => {
+                    setConfirmResetPinInput(e.target.value);
+                    if (resetPinMsg) setResetPinMsg(null);
+                  }}
+                  placeholder="إعادة كتابة الرمز الجديد..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 font-mono text-xs transition-colors"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingResetPin || !currentResetPinInput || !newResetPinInput || !confirmResetPinInput}
+              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-all shadow-lg shadow-amber-600/25 active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer mt-2"
+            >
+              {isSavingResetPin ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>جاري الحفظ في قاعدة البيانات...</span>
+                </>
+              ) : (
+                <>
+                  <Key className="w-4 h-4" />
+                  <span>حفظ كلمة مرور التصفير الجديدة</span>
                 </>
               )}
             </button>
@@ -1148,28 +1383,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="text-xs font-bold text-indigo-600 mt-0.5">
                     تقرير تتبع ورصد شبكة الإحالة والعمولات المكتسبة
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">
-                    {profileCompanyAddress || 'العنوان'} | الهاتف المعتمد للإدارة: <span className="font-mono">{profileCompanyPhone || 'الهاتف'}</span>
-                    {profileCompanyActivity ? ` | ${profileCompanyActivity}` : ''}
-                  </div>
+                  {(profileCompanyAddress || profileCompanyPhone || profileCompanyActivity) && (
+                    <div className="text-[10px] text-slate-500 mt-1">
+                      {[
+                        profileCompanyAddress,
+                        profileCompanyPhone ? `الهاتف المعتمد للإدارة: ${profileCompanyPhone}` : '',
+                        profileCompanyActivity,
+                      ]
+                        .filter(Boolean)
+                        .join(' | ')}
+                    </div>
+                  )}
                 </div>
                 <div className="text-left text-[9px] text-slate-500 border-r-2 border-slate-200 pr-3 shrink-0">
                   <div><strong>تاريخ الطباعة:</strong> {new Date().toLocaleDateString('en-GB')}</div>
                   <div><strong>المصادقة:</strong> تقرير مالي رسمي معتمد</div>
-                  <div><strong>المدير:</strong> {profileManagerName || 'المدير'}</div>
+                  {profileManagerName && <div><strong>المدير:</strong> {profileManagerName}</div>}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={isSavingProfile}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/20 disabled:opacity-50 transition-all active:scale-95 cursor-pointer"
-              >
-                {isSavingProfile ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>حفظ هوية المنشأة وتطبيقها على كافة التقارير</span>
-              </button>
+              {canManageSettings ? (
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/20 disabled:opacity-50 transition-all active:scale-95 cursor-pointer"
+                >
+                  {isSavingProfile ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  <span>حفظ هوية المنشأة وتطبيقها على كافة التقارير</span>
+                </button>
+              ) : (
+                <span className="text-xs text-slate-500">يتطلب تعديل هوية المنشأة صلاحية إدارة الإعدادات</span>
+              )}
             </div>
           </form>
         </div>
@@ -1268,24 +1514,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                disabled={isExportingBackup}
-                onClick={handleExportBackup}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-              >
-                {isExportingBackup ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>جاري التصدير والتجهيز...</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" />
-                    <span>تنزيل النسخة الاحتياطية الآن</span>
-                  </>
-                )}
-              </button>
+              {canManageSettings ? (
+                <button
+                  type="button"
+                  disabled={isExportingBackup}
+                  onClick={handleExportBackup}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                >
+                  {isExportingBackup ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>جاري التصدير والتجهيز...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      <span>تنزيل النسخة الاحتياطية الآن</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <span className="text-xs text-slate-500 block text-center py-2">يتطلب تصدير النسخة الاحتياطية صلاحية إدارة الإعدادات</span>
+              )}
             </div>
 
             {/* Restore Card */}
@@ -1300,14 +1550,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsRestoreModalOpen(true)}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition-all border border-slate-700 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-              >
-                <Upload className="w-4 h-4 text-cyan-400" />
-                <span>فتح معالج الاستعادة...</span>
-              </button>
+              {canManageSettings ? (
+                <button
+                  type="button"
+                  onClick={() => setIsRestoreModalOpen(true)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition-all border border-slate-700 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                >
+                  <Upload className="w-4 h-4 text-cyan-400" />
+                  <span>فتح معالج الاستعادة...</span>
+                </button>
+              ) : (
+                <span className="text-xs text-slate-500 block text-center py-2">تتطلب استعادة النسخة الاحتياطية صلاحية إدارة الإعدادات</span>
+              )}
             </div>
           </div>
         </div>
@@ -1352,18 +1606,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setNumberingPasscode('');
-                setNumberingMsg(null);
-                setIsNumberingModalOpen(true);
-              }}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-bold text-xs transition-all shadow-lg shadow-amber-600/20 shrink-0 flex items-center gap-2 active:scale-95 cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-4 h-4 text-slate-950" />
-              <span>تصفير دورة الترقيم الآن</span>
-            </button>
+            {canManageSettings ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setNumberingPasscode('');
+                  setNumberingMsg(null);
+                  setIsNumberingModalOpen(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-bold text-xs transition-all shadow-lg shadow-amber-600/20 shrink-0 flex items-center gap-2 active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-4 h-4 text-slate-950" />
+                <span>تصفير دورة الترقيم الآن</span>
+              </button>
+            ) : (
+              <span className="text-xs text-slate-500">يتطلب تصفير دورة الترقيم صلاحية إدارة الإعدادات</span>
+            )}
           </div>
         </div>
 
@@ -1372,15 +1630,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center justify-between border-b border-slate-800 pb-3.5">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center">
-                <DatabaseZap className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4" />
               </div>
               <div>
                 <h2 className="font-bold text-white text-sm">تهيئة وإدارة قاعدة البيانات</h2>
-                <p className="text-[11px] text-slate-400">تصفير السجلات وإعادة تهيئة الجداول</p>
+                <p className="text-[11px] text-slate-400">تصفير السجلات وإعادة تهيئة الجداول بكلمة مرور الحماية</p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-400 text-[11px] font-bold border border-rose-500/20">
-              إجراء فائق الحساسية
+            <span className="px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-400 text-[11px] font-bold border border-rose-500/20 flex items-center gap-1">
+              <ShieldAlert className="w-3 h-3" />
+              <span>إجراء فائق الحساسية</span>
             </span>
           </div>
 
@@ -1388,50 +1647,106 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="space-y-1">
               <p className="font-bold text-white text-xs">تصفير السجلات وإعادة تهيئة الجداول في قاعدة البيانات المركزية</p>
               <p className="text-[11px] text-slate-400 max-w-xl leading-relaxed">
-                يقوم هذا الإجراء بمسح كافة المعاملات والمستثمرين والزبائن وإعادة تهيئة النظام بنقطة بداية نظيفة (0 د.ع) وصندوق الشركة الرئيسي.
+                يقوم هذا الإجراء بمسح كافة المعاملات والعقود والمستثمرين والزبائن وإعادة تهيئة النظام بنقطة بداية نظيفة (0 د.ع) وصندوق الشركة الرئيسي. يتطلب إدخال كلمة مرور التصفير للتأكيد.
               </p>
             </div>
 
-            <button
-              onClick={() => setIsWipeModalOpen(true)}
-              className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-all shadow-lg shadow-rose-600/30 shrink-0 flex items-center gap-2 active:scale-95 cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>تصفير وتهيئة قاعدة البيانات</span>
-            </button>
+            {canManageSettings ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setWipePasscodeInput('');
+                  setWipeError(null);
+                  setIsWipeModalOpen(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-all shadow-lg shadow-rose-600/30 shrink-0 flex items-center gap-2 active:scale-95 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>تصفير وتهيئة قاعدة البيانات</span>
+              </button>
+            ) : (
+              <span className="text-xs text-slate-500">يتطلب تصفير قاعدة البيانات صلاحية إدارة الإعدادات</span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Confirmation Modal for DB Reset */}
+      {/* Confirmation Modal for DB Reset with Passcode */}
       {isWipeModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-slate-900 rounded-3xl border border-rose-500/40 w-full max-w-md shadow-2xl p-6 space-y-5 text-center">
             <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
-              <DatabaseZap className="w-7 h-7" />
+              <RotateCcw className="w-7 h-7" />
             </div>
 
             <div className="space-y-2">
               <h2 className="text-base font-bold text-white">تأكيد تصفير وتهيئة قاعدة البيانات</h2>
               <p className="text-xs text-slate-400 leading-relaxed">
-                هل أنت متأكد من رغبتك في تصفير كافة الجداول في قاعدة البيانات المركزية؟ سيتم مسح كافة المعاملات والمستثمرين والزبائن وإعادة تهيئة النظام بنقطة بداية نظيفة (0 د.ع).
+                تحذير: هذا إجراء نهائي لا يمكن التراجع عنه! سيتم مسح كافة المعاملات والمستثمرين والزبائن وإعادة تهيئة النظام بنقطة بداية نظيفة (0 د.ع).
               </p>
+            </div>
+
+            <div className="space-y-2 text-right">
+              <label className="text-xs text-slate-300 font-semibold flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Key className="w-3.5 h-3.5 text-rose-400" />
+                  <span>كلمة مرور التصفير لتأكيد العملية *</span>
+                </span>
+                <span className="text-[10px] text-slate-500 font-mono">(الافتراضي: 2026)</span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showWipePasscode ? 'text' : 'password'}
+                  autoFocus
+                  value={wipePasscodeInput}
+                  onChange={(e) => {
+                    setWipePasscodeInput(e.target.value);
+                    if (wipeError) setWipeError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && wipePasscodeInput.trim() && !isDbResetLoading) {
+                      e.preventDefault();
+                      handleConfirmWipeData();
+                    }
+                  }}
+                  placeholder="أدخل كلمة مرور التصفير..."
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-rose-500 font-mono text-xs transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowWipePasscode(!showWipePasscode)}
+                  className="absolute left-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                >
+                  {showWipePasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {wipeError && (
+                <div className="p-2.5 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-300 text-[11px] font-bold flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>{wipeError}</span>
+                </div>
+              )}
             </div>
 
             <div className="pt-2 flex items-center justify-center gap-3">
               <button
                 type="button"
                 disabled={isDbResetLoading}
-                onClick={() => setIsWipeModalOpen(false)}
+                onClick={() => {
+                  setIsWipeModalOpen(false);
+                  setWipePasscodeInput('');
+                  setWipeError(null);
+                }}
                 className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
               >
                 تراجع وإلغاء
               </button>
               <button
                 type="button"
-                disabled={isDbResetLoading}
+                disabled={isDbResetLoading || !wipePasscodeInput.trim()}
                 onClick={handleConfirmWipeData}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2 cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-600 text-white text-xs font-bold transition-all shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isDbResetLoading ? (
                   <>

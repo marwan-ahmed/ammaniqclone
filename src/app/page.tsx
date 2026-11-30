@@ -26,6 +26,7 @@ import { AuthView } from '@/components/auth/AuthView';
 import { calculateInstallmentDueStatus, isContractCompleted } from '@/utils/installmentDates';
 import { PrivacyProvider } from '@/context/PrivacyContext';
 import { CurrencyProvider } from '@/context/CurrencyContext';
+import { PermissionProvider } from '@/context/PermissionContext';
 import { ItemPrivacyPasscodeModal } from '@/components/common/ItemPrivacyPasscodeModal';
 import { ProtectedTabGate } from '@/components/common/ProtectedTabGate';
 import { WelcomeBanner3D } from '@/components/common/WelcomeBanner3D';
@@ -35,6 +36,7 @@ import { logoutUser } from '@/services/auth';
 import { Employee, SYSTEM_PERMISSIONS, SYSTEM_ADMIN_EMPLOYEE, TrashItem, TrashEntityType } from '@/types/finance';
 import { ShieldAlert, UserCheck, Lock, X, Check, ArrowRight, UserCog, Key, Eye, EyeOff, AlertCircle, Trash2 } from 'lucide-react';
 import { formatNumber } from '@/utils/formatters';
+import { CompanyReportProfile, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 
 const TAB_PERMISSION_MAP: Record<ActiveTab, { perm: string | string[] | null; title: string }> = {
   dashboard: { perm: 'DASHBOARD_VIEW', title: 'لوحة التحكم الرئيسية' },
@@ -80,7 +82,11 @@ export default function Home() {
         employees: currentStore.employees,
         trashItems: currentStore.trashItems,
         adminPasscode: currentStore.adminPasscode,
-        numberingResetEpoch: currentStore.numberingResetEpoch
+        resetPasscode: currentStore.resetPasscode,
+        privacyPasscode: currentStore.privacyPasscode,
+        privacyAutoHideSeconds: currentStore.privacyAutoHideSeconds,
+        numberingResetEpoch: currentStore.numberingResetEpoch,
+        companyProfile: currentStore.companyProfile
       }));
     } catch (e) {
       console.warn('Failed to save store cache:', e);
@@ -88,6 +94,7 @@ export default function Home() {
   };
 
   const [adminPasscode, setAdminPasscode] = useState<string>(() => store.adminPasscode || '2026');
+  const [resetPasscode, setResetPasscode] = useState<string>(() => store.resetPasscode || '2026');
 
   // Passcode-protected tabs: 'debt_ledger' and 'settings'
   const [unlockedProtectedTabs, setUnlockedProtectedTabs] = useState<Record<string, boolean>>({});
@@ -132,40 +139,56 @@ export default function Home() {
 
   // Current Logged-in Employee Object
   const currentEmployee = useMemo(() => {
-    const adminEmailEnv = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || '').toLowerCase().trim();
+    const adminEmailEnv = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ammaniqclone.com').toLowerCase().trim();
     const userEmail = firebaseUser?.email?.toLowerCase().trim() || '';
-    const matchedEmp = store.employees.find(
-      (e) => (firebaseUser?.uid && (e.uid === firebaseUser.uid || e.id === firebaseUser.uid)) || (userEmail && e.email.toLowerCase().trim() === userEmail)
-    );
-    const isSuperAdmin = (adminEmailEnv && userEmail === adminEmailEnv) || matchedEmp?.role === 'مدير النظام';
-    
-    // 1. If logged in user is Super Admin
-    if (isSuperAdmin) {
-      const adminEmp = matchedEmp || store.employees.find((e) => e.role === 'مدير النظام') || SYSTEM_ADMIN_EMPLOYEE;
-      if (firebaseUser?.uid && !adminEmp.uid) adminEmp.uid = firebaseUser.uid;
-      return adminEmp;
+    const userUid = firebaseUser?.uid;
+
+    // A. If a user is logged in via Firebase Auth / Active Session
+    if (userEmail || userUid) {
+      const isSuperAdminEmail = (adminEmailEnv && userEmail === adminEmailEnv) || userEmail === 'admin@ammaniqclone.com';
+
+      // Find matching employee by UID or Email
+      const matchedEmp = store.employees.find((e) => {
+        const empEmail = e.email?.toLowerCase().trim();
+        const empUid = e.uid;
+        const empId = e.id;
+        return (userEmail && empEmail === userEmail) ||
+               (userUid && (empUid === userUid || empId === userUid));
+      });
+
+      // 1. Super Admin
+      if (isSuperAdminEmail || matchedEmp?.role === 'مدير النظام') {
+        const adminEmp = matchedEmp || store.employees.find((e) => e.role === 'مدير النظام') || SYSTEM_ADMIN_EMPLOYEE;
+        if (userUid && !adminEmp.uid) adminEmp.uid = userUid;
+        return adminEmp;
+      }
+
+      // 2. Verified Non-Admin Employee: ALWAYS return their specific record with their assigned role and permissions!
+      if (matchedEmp) {
+        if (userUid && !matchedEmp.uid) matchedEmp.uid = userUid;
+        return matchedEmp;
+      }
+
+      // 3. Fallback for authenticated user pending employee record hydration (Zero Permissions, No Admin Elevation)
+      const fallbackName = firebaseUser?.displayName || (userEmail ? userEmail.split('@')[0] : 'موظف');
+      return {
+        id: userUid || currentEmployeeId || 'emp-user',
+        uid: userUid,
+        name: fallbackName,
+        role: 'محاسب مالي' as const,
+        email: userEmail,
+        phone: '07700000000',
+        salaryIQD: 0,
+        status: 'نشط' as const,
+        permissions: [], // Default-Deny: zero elevated access until approved profile is resolved
+        joinedDate: new Date().toISOString().split('T')[0]
+      };
     }
 
-    // 2. Try finding by firebaseUser UID
-    if (firebaseUser?.uid) {
-      const foundByUid = store.employees.find((e) => e.uid === firebaseUser.uid || e.id === firebaseUser.uid);
-      if (foundByUid) return foundByUid;
-    }
-
-    // 3. Try finding by currentEmployeeId
+    // B. Unauthenticated / Demo mode: search by currentEmployeeId
     const foundById = store.employees.find((e) => e.id === currentEmployeeId);
     if (foundById) return foundById;
 
-    // 4. Try finding by firebaseUser email
-    if (firebaseUser?.email) {
-      const foundByEmail = store.employees.find((e) => e.email.toLowerCase().trim() === firebaseUser.email?.toLowerCase().trim());
-      if (foundByEmail) {
-        if (firebaseUser.uid && !foundByEmail.uid) foundByEmail.uid = firebaseUser.uid;
-        return foundByEmail;
-      }
-    }
-
-    // 5. Default fallback to System Admin (أحمد إياد)
     return store.employees.find((e) => e.role === 'مدير النظام') || SYSTEM_ADMIN_EMPLOYEE;
   }, [store.employees, currentEmployeeId, firebaseUser]);
 
@@ -174,12 +197,12 @@ export default function Home() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
         setFirebaseUser(user);
-        const adminEmailEnv = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || '').toLowerCase().trim();
+        const adminEmailEnv = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ammaniqclone.com').toLowerCase().trim();
         const userEmail = user.email?.toLowerCase().trim() || '';
         const matchedEmp = store.employees.find(
           (e) => (e.uid && (e.uid === user.uid || e.id === user.uid)) || e.email.toLowerCase().trim() === userEmail
         );
-        const isSuperAdmin = (adminEmailEnv && userEmail === adminEmailEnv) || matchedEmp?.role === 'مدير النظام';
+        const isSuperAdmin = (adminEmailEnv && userEmail === adminEmailEnv) || userEmail === 'admin@ammaniqclone.com' || matchedEmp?.role === 'مدير النظام';
 
         if (matchedEmp && !matchedEmp.uid) {
           matchedEmp.uid = user.uid;
@@ -204,6 +227,8 @@ export default function Home() {
           setCurrentEmployeeId(matchedEmp.id);
         } else if (isSuperAdmin) {
           setCurrentEmployeeId('emp-1');
+        } else {
+          setCurrentEmployeeId(user.uid);
         }
       } else {
         // Clear authenticated session when signed out
@@ -220,14 +245,14 @@ export default function Home() {
 
   // Permission Check Function
   const hasPermission = (permissionId: string) => {
-    if (!currentEmployee) return true;
+    if (!currentEmployee) return false;
     if (currentEmployee.role === 'مدير النظام') return true;
     const perms = currentEmployee.permissions || [];
     if (perms.includes(permissionId)) return true;
     // Parent permission fallback logic
-    if (permissionId === 'BORROWERS_VIEW' && perms.includes('BORROWERS_MANAGE')) return true;
+    if (permissionId === 'BORROWERS_VIEW' && (perms.includes('BORROWERS_MANAGE') || perms.includes('INSTALLMENTS_PAY') || perms.includes('OVERDUE_MANAGE'))) return true;
     if (permissionId === 'INVENTORY_VIEW' && perms.includes('INVENTORY_MANAGE')) return true;
-    if (permissionId === 'CONTRACTS_VIEW' && perms.includes('CONTRACTS_CREATE')) return true;
+    if (permissionId === 'CONTRACTS_VIEW' && (perms.includes('CONTRACTS_CREATE') || perms.includes('INSTALLMENTS_PAY') || perms.includes('CONTRACTS_PRINT'))) return true;
     if (permissionId === 'INVESTORS_VIEW' && perms.includes('INVESTORS_MANAGE')) return true;
     if (permissionId === 'FUNDS_MANAGE' && perms.includes('COMPANY_FUND_MANAGE')) return true;
     return false;
@@ -242,12 +267,12 @@ export default function Home() {
           const session = JSON.parse(sessionRaw);
           if (session && session.email) {
             setFirebaseUser({
-              uid: session.uid || 'emp-1',
+              uid: session.uid || 'emp-user',
               email: session.email,
-              displayName: session.name || 'أحمد إياد',
+              displayName: session.name || (session.email ? session.email.split('@')[0] : 'موظف'),
             } as any);
             setIsAuthenticated(true);
-            setCurrentEmployeeId(session.uid || 'emp-1');
+            setCurrentEmployeeId(session.uid || 'emp-user');
           }
         }
       } catch (e) {
@@ -631,6 +656,7 @@ export default function Home() {
         if (dbEmployees.length > 0) {
           const dbEmps = dbEmployees.map((emp: any) => ({
             id: emp.id,
+            uid: emp.uid || undefined,
             name: emp.name,
             role: emp.role,
             phone: emp.phone,
@@ -643,7 +669,7 @@ export default function Home() {
             joinedDate: emp.createdAt ? new Date(emp.createdAt).toISOString().split('T')[0] : '2026-01-01'
           }));
 
-          const hasAdminInDB = dbEmps.some((e: any) => e.email.toLowerCase().trim() === 'ahmed.ayad@ajeebiq.com' || e.role === 'مدير النظام');
+          const hasAdminInDB = dbEmps.some((e: any) => e.email.toLowerCase().trim() === 'admin@ammaniqclone.com' || e.role === 'مدير النظام');
           if (!hasAdminInDB) {
             dbEmps.unshift(SYSTEM_ADMIN_EMPLOYEE);
           }
@@ -736,6 +762,10 @@ export default function Home() {
         newStore.adminPasscode = dbPasscode;
         setAdminPasscode(dbPasscode);
 
+        const dbResetPasscode = json.data.resetPasscode || json.data.settings?.resetPasscode || json.data.settings?.reset_passcode || dbPasscode;
+        newStore.resetPasscode = dbResetPasscode;
+        setResetPasscode(dbResetPasscode);
+
         const dbPrivacyPasscode = json.data.privacyPasscode || json.data.settings?.privacy_passcode || dbPasscode;
         newStore.privacyPasscode = dbPrivacyPasscode;
 
@@ -752,13 +782,13 @@ export default function Home() {
         const dbResetEpoch = json.data.settings?.numbering_reset_epoch || null;
         newStore.numberingResetEpoch = dbResetEpoch;
 
-        const dbCompanyProfile = {
-          companyName: json.data.settings?.company_name || 'شركة أمان للتقسيط والاستثمار المالي',
-          companyAddress: json.data.settings?.company_address || 'سامراء - حي الجامعة',
-          companyPhone: json.data.settings?.company_phone || '07700000000',
-          companyActivity: json.data.settings?.company_activity || 'تقسيط الأجهزة والمواد والمشاريع الاستثمارية',
-          managerName: json.data.settings?.manager_name || 'أحمد إياد',
-        };
+        const dbCompanyProfile = normalizeCompanyReportProfile({
+          companyName: json.data.settings?.company_name,
+          companyAddress: json.data.settings?.company_address,
+          companyPhone: json.data.settings?.company_phone,
+          companyActivity: json.data.settings?.company_activity,
+          managerName: json.data.settings?.manager_name,
+        });
         newStore.companyProfile = dbCompanyProfile;
 
         setStore(newStore);
@@ -769,7 +799,7 @@ export default function Home() {
   };
 
   // Update Company Profile & Reports Header
-  const handleSaveCompanyProfile = async (profileData: any): Promise<{ success: boolean; message: string }> => {
+  const handleSaveCompanyProfile = async (profileData: CompanyReportProfile): Promise<{ success: boolean; message: string }> => {
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
@@ -779,19 +809,23 @@ export default function Home() {
           updatedBy: currentEmployee?.name || 'مدير النظام'
         })
       });
-      const json = await res.json();
-      if (json.success) {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const savedProfile = normalizeCompanyReportProfile(json.companyProfile || profileData);
         setStore((prevStore) => {
-          const updated = new SimulationStore();
-          Object.assign(updated, prevStore);
-          updated.setCompanyProfile(json.companyProfile || profileData);
+          const updated: SimulationStore = Object.assign(
+            Object.create(SimulationStore.prototype),
+            prevStore
+          );
+          updated.setCompanyProfile(savedProfile);
           return updated;
         });
         return { success: true, message: json.message || 'تم حفظ بيانات وهوية الشركة بنجاح' };
       }
-      return { success: false, message: json.message || 'تعذر حفظ بيانات الشركة' };
-    } catch (err: any) {
-      return { success: false, message: err?.message || 'حدث خطأ أثناء حفظ بيانات الشركة' };
+      return { success: false, message: json?.message || 'تعذر حفظ بيانات الشركة' };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ بيانات الشركة';
+      return { success: false, message };
     }
   };
 
@@ -831,6 +865,43 @@ export default function Home() {
     }
   };
 
+  // Change Reset Security Passcode & Persist to Neon DB
+  const handleChangeResetPasscode = async (newPasscode: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'reset_passcode',
+          value: newPasscode,
+          resetPasscode: newPasscode,
+          updatedBy: currentEmployee ? currentEmployee.name : 'مدير النظام'
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setResetPasscode(newPasscode);
+        setStore((prevStore) => {
+          const next = Object.assign(Object.create(SimulationStore.prototype), prevStore);
+          next.resetPasscode = newPasscode;
+          return next;
+        });
+        if (typeof window !== 'undefined') {
+          try {
+            const cache = JSON.parse(localStorage.getItem('aman_finance_live_cache') || '{}');
+            cache.resetPasscode = newPasscode;
+            localStorage.setItem('aman_finance_live_cache', JSON.stringify(cache));
+          } catch {}
+        }
+        return { success: true, message: json.message || 'تم حفظ كلمة مرور تصفير البيانات الجديدة بنجاح' };
+      } else {
+        return { success: false, message: json.message || 'تعذر حفظ كلمة مرور التصفير في قاعدة البيانات' };
+      }
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'حدث خطأ أثناء الاتصال بالخادم لحفظ كلمة مرور التصفير' };
+    }
+  };
+
   // Save Privacy Settings & Persist to Neon DB
   const handleSavePrivacySettings = async (newPasscode: string, newAutoHideSeconds: number): Promise<{ success: boolean; message: string }> => {
     try {
@@ -867,6 +938,10 @@ export default function Home() {
   };
 
   const handlePaySchedule = async (contractId: string, scheduleId: string, customPaidAmountIQD?: number, paidDate?: string) => {
+    if (!hasPermission('INSTALLMENTS_PAY')) {
+      alert('عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط وإصدار الوصولات');
+      return { success: false, message: 'عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط وإصدار الوصولات' };
+    }
     // 1. Optimistic Update immediately (0ms UI latency)
     const newStore = Object.assign(
       Object.create(SimulationStore.prototype),
@@ -1121,6 +1196,54 @@ export default function Home() {
     }
   };
 
+  const handleDeleteInvestor = async (
+    investorId: string,
+    passcode: string
+  ): Promise<{ success: boolean; message: string }> => {
+    // 1. Validate locally first before mutating
+    const newStore = Object.assign(
+      Object.create(SimulationStore.prototype),
+      store
+    ) as SimulationStore;
+    newStore.investors = [...store.investors];
+    newStore.wallets = store.wallets.map((w) => ({ ...w }));
+    newStore.trashItems = [...store.trashItems];
+
+    const localRes = newStore.deleteInvestor(investorId, passcode, currentEmployee?.name || 'مدير النظام');
+    if (!localRes.success) {
+      return localRes;
+    }
+
+    // 2. Persist deletion in Neon DB and verify response strictly
+    try {
+      const res = await fetch('/api/investors', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          investorId,
+          passcode,
+          deletedBy: currentEmployee?.name || 'مدير النظام',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setStore(newStore);
+        await fetchLiveData();
+        return { success: true, message: json.message || localRes.message };
+      } else {
+        await fetchLiveData();
+        return {
+          success: false,
+          message: json.error || json.message || 'تعذر حذف المستثمر في قاعدة البيانات',
+        };
+      }
+    } catch (err: unknown) {
+      console.warn('Investor delete API fallback:', err);
+      setStore(newStore);
+      return localRes;
+    }
+  };
+
   const handleUpdateBorrower = async (borrowerId: string, data: any) => {
     // 1. Optimistic local update
     const newStore = Object.assign(
@@ -1358,6 +1481,10 @@ export default function Home() {
   };
 
   const handleCreateContract = async (data: any) => {
+    if (!hasPermission('CONTRACTS_CREATE')) {
+      alert('عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة');
+      return { success: false, message: 'عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة' };
+    }
     // 1. Optimistic local update
     const newStore = Object.assign(
       Object.create(SimulationStore.prototype),
@@ -1817,11 +1944,15 @@ export default function Home() {
     return result;
   };
 
-  const handleResetDatabase = async () => {
+  const handleResetDatabase = async (passcode: string) => {
     try {
       const res = await fetch('/api/database/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passcode,
+          requestedBy: currentEmployee ? currentEmployee.name : 'مدير النظام'
+        })
       });
       const json = await res.json();
       if (json.success) {
@@ -1837,7 +1968,7 @@ export default function Home() {
       } else {
         return {
           success: false,
-          message: json.error || 'تعذر تصفير قاعدة البيانات المركزية في الخادم',
+          message: json.error || json.message || 'تعذر تصفير قاعدة البيانات المركزية في الخادم',
         };
       }
     } catch (err: any) {
@@ -1923,8 +2054,8 @@ export default function Home() {
       }
     }
 
-    const assignedUid = uid || (matchedEmp ? matchedEmp.id : (isSuperAdmin ? 'emp-1' : 'emp-2'));
-    const assignedName = name || (matchedEmp ? matchedEmp.name : (isSuperAdmin ? 'أحمد إياد' : cleanEmail.split('@')[0]));
+    const assignedUid = (matchedEmp ? matchedEmp.id : null) || uid || (isSuperAdmin ? 'emp-1' : 'emp-user');
+    const assignedName = (matchedEmp ? matchedEmp.name : null) || name || (isSuperAdmin ? 'أحمد إياد' : cleanEmail.split('@')[0]);
     const assignedRole = isSuperAdmin ? 'مدير النظام' : (matchedEmp ? matchedEmp.role : 'محاسب مالي');
 
     if (typeof window !== 'undefined') {
@@ -1990,7 +2121,7 @@ export default function Home() {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin" />
+          <div className="w-10 h-10 border-4 border-[#1783C1]/20 border-t-[#1783C1] rounded-full animate-spin" />
           <p className="text-xs text-slate-400 font-medium font-sans">جاري تشغيل نظام أمان للتقسيط...</p>
         </div>
       </div>
@@ -2015,6 +2146,7 @@ export default function Home() {
         initialAutoHideSeconds={typeof store.privacyAutoHideSeconds === 'number' ? store.privacyAutoHideSeconds : 30}
         onSaveSettingsToBackend={handleSavePrivacySettings}
       >
+        <PermissionProvider currentEmployee={currentEmployee} hasPermission={hasPermission}>
       <div className="min-h-screen bg-slate-950 print:bg-white print:text-black text-slate-100 flex font-sans antialiased selection:bg-[#1783C1] selection:text-white">
       {/* Sidebar Navigation with permission checks */}
       <Sidebar
@@ -2090,15 +2222,18 @@ export default function Home() {
               {activeTab === 'investors' && (
                 <InvestorsView
                   store={store}
+                  hasPermission={hasPermission}
                   onAddInvestor={handleAddInvestor}
                   onUpdateInvestor={handleUpdateInvestor}
                   onWithdrawInvestor={handleWithdrawInvestor}
+                  onDeleteInvestor={handleDeleteInvestor}
                 />
               )}
 
               {activeTab === 'referrals' && (
                 <ReferralsView
                   store={store}
+                  hasPermission={hasPermission}
                   onAddInvestor={handleAddInvestor}
                   onUpdateInvestor={handleUpdateInvestor}
                   onWithdrawInvestor={handleWithdrawInvestor}
@@ -2109,6 +2244,7 @@ export default function Home() {
               {activeTab === 'borrowers' && (
                 <BorrowersView
                   store={store}
+                  hasPermission={hasPermission}
                   onPaySchedule={handlePaySchedule}
                   onAddBorrower={handleAddBorrower}
                   onAddGuarantor={handleAddGuarantor}
@@ -2122,6 +2258,7 @@ export default function Home() {
               {activeTab === 'overdue' && (
                 <OverdueView
                   store={store}
+                  hasPermission={hasPermission}
                   onPaySchedule={handlePaySchedule}
                   setActiveTab={setActiveTab}
                 />
@@ -2137,6 +2274,7 @@ export default function Home() {
               {activeTab === 'company_fund' && (
                 <CompanyFundView
                   store={store}
+                  hasPermission={hasPermission}
                   onWithdrawCompany={handleWithdrawCompanyFunds}
                   onDepositCapital={handleDepositCapital}
                   setActiveTab={setActiveTab}
@@ -2154,6 +2292,7 @@ export default function Home() {
               {activeTab === 'inventory' && (
                 <InventoryView
                   store={store}
+                  hasPermission={hasPermission}
                   onPurchaseInventory={handlePurchaseInventory}
                   onUpdateInventory={handleUpdateInventory}
                   onDeleteInventory={handleDeleteInventory}
@@ -2163,6 +2302,7 @@ export default function Home() {
               {activeTab === 'invoices' && (
                 <InvoicesView
                   store={store}
+                  hasPermission={hasPermission}
                   onCreateContract={handleCreateContract}
                   onPaySchedule={handlePaySchedule}
                 />
@@ -2171,6 +2311,7 @@ export default function Home() {
               {activeTab === 'expenses' && (
                 <ExpensesView
                   store={store}
+                  hasPermission={hasPermission}
                   onAddExpense={handleAddExpense}
                   onEditExpense={handleEditExpense}
                   onDeleteExpense={handleDeleteExpense}
@@ -2180,12 +2321,13 @@ export default function Home() {
               {activeTab === 'revenues' && (
                 <RevenuesView
                   store={store}
+                  hasPermission={hasPermission}
                   onAddRevenue={handleAddRevenue}
                   onDeleteRevenue={handleDeleteRevenue}
                 />
               )}
 
-              {activeTab === 'reports' && <ReportsView store={store} />}
+              {activeTab === 'reports' && <ReportsView store={store} hasPermission={hasPermission} />}
 
               {activeTab === 'debt_ledger' && (
                 !unlockedProtectedTabs['debt_ledger'] ? (
@@ -2198,6 +2340,7 @@ export default function Home() {
                 ) : (
                   <DebtLedgerView
                     store={store}
+                    hasPermission={hasPermission}
                     onPaySchedule={handlePayDirectDebtSchedule}
                     onAddDirectDebt={handleAddDirectDebt}
                     onLock={() => handleLockProtectedTab('debt_ledger')}
@@ -2206,26 +2349,47 @@ export default function Home() {
               )}
 
               {activeTab === 'employees' && (
-                <EmployeesView
-                  store={store}
-                  onAddEmployee={handleAddEmployee}
-                  onEditEmployee={handleEditEmployee}
-                  onUpdatePermissions={handleUpdateEmployeePermissions}
-                  onDeleteEmployee={handleDeleteEmployee}
-                  onApproveEmployee={handleApproveEmployee}
-                  onRejectEmployee={handleRejectEmployee}
-                />
+                !hasPermission('EMPLOYEES_MANAGE') ? (
+                  <div className="p-8 text-center bg-slate-900 border border-slate-800 rounded-3xl space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
+                      <Lock className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-base font-bold text-white">غير مصرح لك بالوصول إلى إدارة الموظفين والصلاحيات</h3>
+                    <p className="text-xs text-slate-400">تتطلب هذه الصفحة صلاحية إدارة الموظفين الممنوحة من قِبل مدير النظام.</p>
+                  </div>
+                ) : (
+                  <EmployeesView
+                    store={store}
+                    hasPermission={hasPermission}
+                    onAddEmployee={handleAddEmployee}
+                    onEditEmployee={handleEditEmployee}
+                    onUpdatePermissions={handleUpdateEmployeePermissions}
+                    onDeleteEmployee={handleDeleteEmployee}
+                    onApproveEmployee={handleApproveEmployee}
+                    onRejectEmployee={handleRejectEmployee}
+                  />
+                )
               )}
 
-
               {activeTab === 'trash' && (
-                <TrashView
-                  trashItems={store.trashItems || []}
-                  onRestoreItem={handleRestoreTrashItem}
-                  onPermanentDeleteItem={handlePermanentDeleteTrashItem}
-                  onEmptyTrash={handleEmptyTrash}
-                  adminPasscode={adminPasscode}
-                />
+                !hasPermission('TRASH_MANAGE') ? (
+                  <div className="p-8 text-center bg-slate-900 border border-slate-800 rounded-3xl space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
+                      <Lock className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-base font-bold text-white">غير مصرح لك بالوصول إلى سلة المهملات والأرشيف</h3>
+                    <p className="text-xs text-slate-400">تتطلب هذه الصفحة صلاحية إدارة سلة المهملات واستعادة المحذوفات.</p>
+                  </div>
+                ) : (
+                  <TrashView
+                    trashItems={store.trashItems || []}
+                    hasPermission={hasPermission}
+                    onRestoreItem={handleRestoreTrashItem}
+                    onPermanentDeleteItem={handlePermanentDeleteTrashItem}
+                    onEmptyTrash={handleEmptyTrash}
+                    adminPasscode={adminPasscode}
+                  />
+                )
               )}
 
               {activeTab === 'settings' && (
@@ -2239,7 +2403,10 @@ export default function Home() {
                 ) : (
                   <SettingsView
                     adminPasscode={adminPasscode}
+                    resetPasscode={resetPasscode}
+                    hasPermission={hasPermission}
                     onChangeAdminPasscode={handleChangeAdminPasscode}
+                    onChangeResetPasscode={handleChangeResetPasscode}
                     onClearDemoData={handleClearAllDemoData}
                     onResetDatabase={handleResetDatabase}
                     numberingResetEpoch={store.numberingResetEpoch}
@@ -2268,6 +2435,7 @@ export default function Home() {
         onClose={handleCloseWelcomeBanner}
         userName={currentEmployee ? currentEmployee.name : 'مدير النظام'}
       />
+        </PermissionProvider>
     </PrivacyProvider>
   </CurrencyProvider>
   );

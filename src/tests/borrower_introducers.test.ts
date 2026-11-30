@@ -112,6 +112,7 @@ describe('Borrower Introducers & Friendly Collection Feature Tests', () => {
       inventoryItemId: 'item-1',
       inventoryItemName: 'لابتوب',
       itemCostPriceIQD: 800000,
+      profitMarginIQD: 200000,
       totalSalePriceIQD: 1000000,
       downPaymentIQD: 200000,
       financedAmountIQD: 800000,
@@ -119,6 +120,7 @@ describe('Borrower Introducers & Friendly Collection Feature Tests', () => {
       monthsCount: 8,
       status: 'ACTIVE',
       startDate: '2026-01-01',
+      endDate: '2026-09-01',
       schedules: [
         {
           id: 'sch-1',

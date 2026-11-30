@@ -28,6 +28,7 @@ import { formatNumber, toEnglishDigits } from '@/utils/formatters';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface RevenuesViewProps {
   store: SimulationStore;
@@ -39,6 +40,7 @@ interface RevenuesViewProps {
     date?: string;
   }) => any;
   onDeleteRevenue?: (revenueId: string) => any;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type RevenueCategory = 'رسوم كشف واستعلام' | 'رسوم فتح ملف وتنظيم عقد' | 'أرباح إدارية واستشارية' | 'غرامات تأخير ورسوم تسوية' | 'إيرادات أخرى';
@@ -53,8 +55,11 @@ const PRESET_AMOUNTS = [
 export const RevenuesView: React.FC<RevenuesViewProps> = ({
   store,
   onAddRevenue,
-  onDeleteRevenue
+  onDeleteRevenue,
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
   const [showAddModal, setShowAddModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -92,6 +97,10 @@ export const RevenuesView: React.FC<RevenuesViewProps> = ({
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('REVENUES_MANAGE')) {
+      showNotification('عذراً، لا تملك صلاحية تقييد وإضافة الإيرادات', 'error');
+      return;
+    }
     if (!title.trim()) {
       showNotification('يرجى إدخال بيان أو وصف الإيراد', 'error');
       return;
@@ -139,6 +148,10 @@ export const RevenuesView: React.FC<RevenuesViewProps> = ({
   };
 
   const handleDelete = (revId: string, revTitle: string) => {
+    if (!hasPermission('REVENUES_MANAGE')) {
+      showNotification('عذراً، لا تملك صلاحية حذف الإيرادات', 'error');
+      return;
+    }
     if (confirm(`هل أنت متأكد من حذف الإيراد "${revTitle}" واستبعاد قيمته من صندوق الشركة؟`)) {
       if (onDeleteRevenue) {
         onDeleteRevenue(revId);
@@ -182,13 +195,15 @@ export const RevenuesView: React.FC<RevenuesViewProps> = ({
 
         <div className="flex items-center gap-2.5">
           <PrivacyToggleButton />
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-black text-xs transition-all shadow-lg shadow-teal-500/20 hover:scale-105 active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>تسجيل إيراد جديد</span>
-          </button>
+          {hasPermission('REVENUES_MANAGE') && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-black text-xs transition-all shadow-lg shadow-teal-500/20 hover:scale-105 active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>تسجيل إيراد جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -286,13 +301,15 @@ export const RevenuesView: React.FC<RevenuesViewProps> = ({
                     <Receipt className="w-4 h-4" />
                   </button>
 
-                  <button
-                    onClick={() => handleDelete(rev.id, rev.title)}
-                    className="p-2 rounded-xl bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-red-300 transition-colors border border-red-500/20 cursor-pointer"
-                    title="حذف الإيراد"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {hasPermission('REVENUES_MANAGE') && (
+                    <button
+                      onClick={() => handleDelete(rev.id, rev.title)}
+                      className="p-2 rounded-xl bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-red-300 transition-colors border border-red-500/20 cursor-pointer"
+                      title="حذف الإيراد"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -465,7 +482,14 @@ export const RevenuesView: React.FC<RevenuesViewProps> = ({
             <div className="p-6 space-y-4 text-xs bg-white text-black font-sans">
               <div className="text-center border-b pb-3 border-gray-300">
                 <h2 className="text-lg font-black text-black">{profile.companyName}</h2>
-                <p className="text-xs text-gray-700">{profile.companyAddress}</p>
+                {profile.companyActivity && (
+                  <p className="text-[11px] text-gray-600">{profile.companyActivity}</p>
+                )}
+                {(profile.companyAddress || profile.companyPhone) && (
+                  <p className="text-xs text-gray-700">
+                    {[profile.companyAddress, profile.companyPhone ? `هاتف: ${profile.companyPhone}` : ''].filter(Boolean).join(' • ')}
+                  </p>
+                )}
                 <span className="inline-block mt-2 px-3 py-1 bg-gray-100 border border-gray-400 font-bold rounded">
                   وصل قبض إيراد إداري
                 </span>

@@ -19,6 +19,71 @@ export const DEFAULT_COMPANY_REPORT_PROFILE: CompanyReportProfile = {
   managerName: 'أحمد إياد',
 };
 
+export const COMPANY_PROFILE_MAX_LENGTH = 200;
+
+export function escapeReportHtml(value: string | number | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function normalizeCompanyReportProfile(
+  input?: Partial<CompanyReportProfile> | null,
+  fallback: CompanyReportProfile = DEFAULT_COMPANY_REPORT_PROFILE
+): CompanyReportProfile {
+  const cleanOptional = (val: unknown, fb: string): string => {
+    if (val === undefined || val === null) return fb;
+    return String(val).trim().slice(0, COMPANY_PROFILE_MAX_LENGTH);
+  };
+
+  const rawName =
+    input?.companyName !== undefined && input?.companyName !== null
+      ? String(input.companyName).trim().slice(0, COMPANY_PROFILE_MAX_LENGTH)
+      : '';
+
+  return {
+    companyName: rawName || fallback.companyName || DEFAULT_COMPANY_REPORT_PROFILE.companyName,
+    companyAddress: cleanOptional(input?.companyAddress, fallback.companyAddress ?? DEFAULT_COMPANY_REPORT_PROFILE.companyAddress),
+    companyPhone: cleanOptional(input?.companyPhone, fallback.companyPhone ?? DEFAULT_COMPANY_REPORT_PROFILE.companyPhone),
+    companyActivity: cleanOptional(input?.companyActivity, fallback.companyActivity ?? DEFAULT_COMPANY_REPORT_PROFILE.companyActivity ?? ''),
+    managerName: cleanOptional(input?.managerName, fallback.managerName ?? DEFAULT_COMPANY_REPORT_PROFILE.managerName ?? ''),
+  };
+}
+
+export function getCompanyInitial(companyName?: string): string {
+  const cleaned = String(companyName || '').trim();
+  if (!cleaned) return 'أ';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  const genericPrefixes = new Set(['شركة', 'مكتب', 'مؤسسة', 'مركز', 'مجموعة', 'دار']);
+  const targetWord = words.length > 1 && genericPrefixes.has(words[0]) ? words[1] : words[0];
+  return targetWord.charAt(0) || cleaned.charAt(0);
+}
+
+export function resolveCompanyReportProfile(
+  companyProfile?: Partial<CompanyReportProfile> | null,
+  storeProfile?: Partial<CompanyReportProfile> | null
+): CompanyReportProfile {
+  if (companyProfile) return normalizeCompanyReportProfile(companyProfile);
+  if (storeProfile) return normalizeCompanyReportProfile(storeProfile);
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('aman_finance_live_cache');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed?.companyProfile && typeof parsed.companyProfile === 'object') {
+          return normalizeCompanyReportProfile(parsed.companyProfile);
+        }
+      }
+    } catch {
+      // Ignore malformed local cache and fall back to default profile
+    }
+  }
+  return { ...DEFAULT_COMPANY_REPORT_PROFILE };
+}
+
 export interface ReportMetaItem {
   label: string;
   value: string;
@@ -33,11 +98,14 @@ export interface ReportKpiCard {
 /**
  * Standard A4 print stylesheet matching the corporate report aesthetic
  */
-export function generateReportPrintStyles(): string {
+export function generateReportPrintStyles(options?: {
+  orientation?: 'portrait' | 'landscape';
+}): string {
+  const isLandscape = options?.orientation === 'landscape';
   return `
     @page {
-      size: A4;
-      margin: 12mm 15mm;
+      size: ${isLandscape ? 'A4 landscape' : 'A4'};
+      margin: ${isLandscape ? '10mm 12mm' : '12mm 15mm'};
     }
     * {
       box-sizing: border-box;
@@ -55,31 +123,45 @@ export function generateReportPrintStyles(): string {
       line-height: 1.5;
     }
     .report-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: ${isLandscape ? 'minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 0.75fr)' : 'minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 0.9fr)'};
+      align-items: center;
+      gap: ${isLandscape ? '14px' : '10px'};
       border-bottom: 2.5px solid #0A3C6E;
-      padding-bottom: 12px;
-      margin-bottom: 16px;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .header-right {
+      text-align: right;
+    }
+    .header-center {
+      text-align: center;
     }
     .company-title {
-      font-size: 17pt;
+      font-size: ${isLandscape ? '13pt' : '11.5pt'};
       font-weight: 900;
       color: #0A3C6E;
       margin: 0;
-      line-height: 1.2;
+      line-height: 1.25;
     }
     .doc-title {
-      font-size: 13pt;
+      font-size: ${isLandscape ? '12pt' : '11pt'};
       font-weight: 800;
-      color: #1783C1;
-      margin-top: 4px;
+      color: #4f46e5;
+      line-height: 1.3;
+    }
+    .doc-subtitle {
+      font-size: 8.5pt;
+      color: #0A3C6E;
+      font-weight: 600;
+      margin-top: 3px;
     }
     .company-contact {
-      font-size: 8.5pt;
+      font-size: 8pt;
       color: #64748b;
       margin-top: 3px;
       font-weight: 500;
+      line-height: 1.4;
     }
     .meta-box {
       text-align: left;
@@ -87,7 +169,7 @@ export function generateReportPrintStyles(): string {
       color: #475569;
       line-height: 1.6;
       border-right: 2px solid #e2e8f0;
-      padding-right: 12px;
+      padding-right: 10px;
     }
     .meta-box strong {
       color: #1e293b;
@@ -143,12 +225,14 @@ export function generateReportPrintStyles(): string {
       padding: 6px 8px;
       border: 1px solid #cbd5e1;
       text-align: right;
+      ${isLandscape ? 'white-space: nowrap;' : ''}
     }
     td {
       padding: 5.5px 8px;
       border: 1px solid #e2e8f0;
       text-align: right;
     }
+    .nowrap { white-space: nowrap; }
     .text-center { text-align: center; }
     .text-left { text-align: left; }
     .font-mono { font-family: 'Courier New', monospace; font-weight: 700; }
@@ -193,10 +277,7 @@ export function generateReportPrintHeaderHtml(options: {
   profile?: Partial<CompanyReportProfile>;
   metaItems?: ReportMetaItem[];
 }): string {
-  const p: CompanyReportProfile = {
-    ...DEFAULT_COMPANY_REPORT_PROFILE,
-    ...(options.profile || {}),
-  };
+  const p = resolveCompanyReportProfile(options.profile);
 
   const defaultMeta: ReportMetaItem[] = [
     { label: 'تاريخ الطباعة', value: new Date().toLocaleDateString('en-GB') },
@@ -204,20 +285,24 @@ export function generateReportPrintHeaderHtml(options: {
   ];
 
   const metaList = options.metaItems || defaultMeta;
+  const contactParts = [
+    p.companyAddress ? escapeReportHtml(p.companyAddress) : '',
+    p.companyPhone ? `الهاتف المعتمد للإدارة: ${escapeReportHtml(p.companyPhone)}` : '',
+    p.companyActivity ? escapeReportHtml(p.companyActivity) : '',
+  ].filter(Boolean);
 
   return `
     <div class="report-header">
-      <div>
-        <h1 class="company-title">${p.companyName}</h1>
-        <div class="doc-title">${options.title}</div>
-        ${options.subtitle ? `<div style="font-size: 9pt; color: #4338ca; font-weight: 600; margin-top: 2px;">${options.subtitle}</div>` : ''}
-        <div class="company-contact">
-          ${p.companyAddress} | الهاتف المعتمد للإدارة: ${p.companyPhone}
-          ${p.companyActivity ? ` | ${p.companyActivity}` : ''}
-        </div>
+      <div class="header-right">
+        <h1 class="company-title">${escapeReportHtml(p.companyName)}</h1>
+        ${contactParts.length > 0 ? `<div class="company-contact">${contactParts.join(' | ')}</div>` : ''}
+      </div>
+      <div class="header-center">
+        <div class="doc-title">${escapeReportHtml(options.title)}</div>
+        ${options.subtitle ? `<div class="doc-subtitle">${escapeReportHtml(options.subtitle)}</div>` : ''}
       </div>
       <div class="meta-box">
-        ${metaList.map((m) => `<div><strong>${m.label}:</strong> ${m.value}</div>`).join('')}
+        ${metaList.map((m) => `<div><strong>${escapeReportHtml(m.label)}:</strong> ${escapeReportHtml(m.value)}</div>`).join('')}
       </div>
     </div>
   `;
@@ -251,15 +336,12 @@ export function generateReportPrintFooterHtml(options?: {
   profile?: Partial<CompanyReportProfile>;
   signatures?: string[];
 }): string {
-  const p: CompanyReportProfile = {
-    ...DEFAULT_COMPANY_REPORT_PROFILE,
-    ...(options?.profile || {}),
-  };
+  const p = resolveCompanyReportProfile(options?.profile);
 
   const sigs = options?.signatures || [
     'إعداد وتدقيق الحسابات',
     'مسؤول القسم المالي',
-    `مصادقة المدير التنفيذي (${p.managerName || 'أحمد إياد'})`,
+    p.managerName ? `مصادقة المدير التنفيذي (${p.managerName})` : 'مصادقة المدير التنفيذي',
   ];
 
   return `
@@ -268,7 +350,7 @@ export function generateReportPrintFooterHtml(options?: {
         .map(
           (title) => `
         <div class="sig-box">
-          <div>${title}</div>
+          <div>${escapeReportHtml(title)}</div>
           <div class="sig-line"></div>
         </div>
       `
@@ -284,6 +366,7 @@ export function generateReportPrintFooterHtml(options?: {
 export function openPrintReportWindow(options: {
   windowTitle: string;
   bodyHtml: string;
+  orientation?: 'portrait' | 'landscape';
 }): void {
   if (typeof window === 'undefined') return;
   const printWindow = window.open('', '_blank', 'width=1000,height=800');
@@ -299,7 +382,7 @@ export function openPrintReportWindow(options: {
       <meta charset="utf-8">
       <title>${options.windowTitle}</title>
       <style>
-        ${generateReportPrintStyles()}
+        ${generateReportPrintStyles({ orientation: options.orientation })}
       </style>
     </head>
     <body>
@@ -317,3 +400,4 @@ export function openPrintReportWindow(options: {
   printWindow.document.write(fullHtml);
   printWindow.document.close();
 }
+

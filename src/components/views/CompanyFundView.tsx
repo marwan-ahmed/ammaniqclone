@@ -31,14 +31,25 @@ import { CompanyWithdrawalModal } from '@/components/common/CompanyWithdrawalMod
 import { formatTime, formatNumber } from '@/utils/formatters';
 import { CompanyWithdrawalReceiptModal, CompanyWithdrawalReceiptData } from '@/components/common/CompanyWithdrawalReceiptModal';
 import { DepositReceiptModal, DepositReceiptData } from '@/components/common/DepositReceiptModal';
+import { getNextDepositReceiptNumber, getDepositReceiptNumber } from '@/utils/receiptNumbering';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
 import { usePrivacy } from '@/context/PrivacyContext';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
+import { usePermissions } from '@/context/PermissionContext';
+import {
+  DEFAULT_COMPANY_REPORT_PROFILE,
+  escapeReportHtml,
+  generateReportKpisHtml,
+  generateReportPrintFooterHtml,
+  generateReportPrintHeaderHtml,
+  openPrintReportWindow
+} from '@/utils/printReportHeader';
 
 interface CompanyFundViewProps {
   store: SimulationStore;
+  hasPermission?: (permission: string) => boolean;
   onWithdrawCompany?: (data: {
     amountIQD: number;
     recipientName: string;
@@ -60,10 +71,13 @@ type TxTypeFilter = 'ALL' | 'WITHDRAWAL' | 'DEPOSIT' | 'PAYMENT_RECEIVED' | 'REV
 
 export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
   store,
+  hasPermission: propHasPermission,
   onWithdrawCompany,
   onDepositCapital,
   setActiveTab
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const [searchQuery, setSearchQuery] = useState('');
   const [txTypeFilter, setTxTypeFilter] = useState<TxTypeFilter>('ALL');
   const [dateFilter, setDateFilter] = useState<'ALL' | 'TODAY' | 'WEEK' | 'MONTH'>('ALL');
@@ -100,6 +114,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
   };
 
   const companyWallet = store.companyWallet;
+  const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
 
   // Filter Company Fund Transactions
   const companyTransactions = useMemo(() => {
@@ -266,7 +281,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
           previousBalance: prevBal,
           newBalance: newBal,
           notes: data.notes,
-          recordedBy: 'أحمد إياد (مدير النظام)'
+          recordedBy: profile.managerName || 'مدير النظام'
         });
         setIsWithdrawReceiptModalOpen(true);
         return { success: true };
@@ -308,12 +323,12 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
 
         const prevBal = companyWallet.balance - depositAmount;
         setSelectedDepositReceipt({
-          referenceNo: (result as any)?.receipt?.referenceNo || (result as any)?.transaction?.referenceNo || `DEP-${Date.now().toString().slice(-4)}`,
+          referenceNo: (result as any)?.receipt?.referenceNo || (result as any)?.transaction?.referenceNo || getNextDepositReceiptNumber(store.transactions, store.numberingResetEpoch),
           date: (result as any)?.transaction?.date || depositDate || new Date().toISOString().split('T')[0],
           walletId: companyWallet.id,
           walletName: companyWallet.ownerName,
           ownerType: 'COMPANY',
-          depositorName: 'إدارة شركة أمان (تغذية الخزينة المركزية)',
+          depositorName: `إدارة ${profile.companyName} (تغذية الخزينة المركزية)`,
           amountIQD: depositAmount,
           previousBalance: prevBal,
           newBalance: companyWallet.balance,
@@ -344,12 +359,12 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
         previousBalance: row.runningBalanceAfter + tx.amountIQD,
         newBalance: row.runningBalanceAfter,
         notes: tx.description,
-        recordedBy: 'أحمد إياد'
+        recordedBy: profile.managerName || 'مدير النظام'
       });
       setIsWithdrawReceiptModalOpen(true);
     } else if (tx.type === 'DEPOSIT') {
       setSelectedDepositReceipt({
-        referenceNo: tx.referenceNo,
+        referenceNo: getDepositReceiptNumber(tx, store.transactions, store.numberingResetEpoch),
         date: tx.date,
         walletId: companyWallet.id,
         walletName: companyWallet.ownerName,
@@ -362,6 +377,77 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
       });
       setIsDepositReceiptModalOpen(true);
     }
+  };
+
+  const handlePrintCompanyFund = () => {
+    const typeLabelMap: Record<string, string> = {
+      DEPOSIT: 'إيداع وتغذية',
+      WITHDRAWAL: 'سحب نقدي',
+      PAYMENT_RECEIVED: 'تحصيل قسط / ربح',
+      REVENUE: 'إيراد إداري',
+      EXPENSE: 'مصروف تشغيلي',
+      PURCHASE_INVENTORY: 'شراء بضاعة'
+    };
+
+    const rowsHtml = filteredLedgerRows.length === 0
+      ? `<tr><td colspan="6" class="text-center">لا توجد حركات مالية مطابقة للفلاتر الحالية</td></tr>`
+      : filteredLedgerRows
+          .map(
+            (row, idx) => `
+          <tr>
+            <td class="text-center font-mono">${idx + 1}</td>
+            <td class="text-center font-mono">${escapeReportHtml(row.tx.referenceNo || '-')}</td>
+            <td class="text-center font-mono">${escapeReportHtml(row.tx.date || '-')}</td>
+            <td>${escapeReportHtml(typeLabelMap[row.tx.type] || row.tx.type)}</td>
+            <td>${escapeReportHtml(row.tx.description || '-')}</td>
+            <td class="text-left font-mono" style="color: ${row.isIncoming ? '#047857' : '#be123c'};">
+              ${row.isIncoming ? '+' : '-'}${formatNumber(row.effectiveAmount)} د.ع
+            </td>
+          </tr>
+        `
+          )
+          .join('');
+
+    const bodyHtml = `
+      ${generateReportPrintHeaderHtml({
+        title: 'كشف حساب صندوق الشركة الرئيسي (الخزينة المركزية)',
+        subtitle: companyWallet.ownerName,
+        profile,
+        metaItems: [
+          { label: 'تاريخ الطباعة', value: new Date().toLocaleDateString('en-GB') },
+          { label: 'عدد الحركات', value: String(filteredLedgerRows.length) },
+          { label: 'السيولة الحالية', value: `${formatNumber(metrics.currentBalance)} د.ع` }
+        ]
+      })}
+      ${generateReportKpisHtml([
+        { title: 'السيولة النقدية الحالية', value: `${formatNumber(metrics.currentBalance)} د.ع`, color: 'emerald' },
+        { title: 'إجمالي الإيداعات', value: `${formatNumber(metrics.totalDeposited)} د.ع`, color: 'blue' },
+        { title: 'إجمالي المسحوبات', value: `${formatNumber(metrics.totalWithdrawn)} د.ع`, color: 'amber' },
+        { title: 'صافي أرباح وإيرادات الشركة', value: `${formatNumber(metrics.netProfits)} د.ع`, color: 'purple' }
+      ])}
+      <div class="section-heading">سجل حركات الخزينة المركزية</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="text-center" style="width: 36px;">ت</th>
+            <th class="text-center" style="width: 90px;">المرجع</th>
+            <th class="text-center" style="width: 90px;">التاريخ</th>
+            <th style="width: 110px;">نوع الحركة</th>
+            <th>البيان والتفاصيل</th>
+            <th class="text-left" style="width: 120px;">المبلغ (د.ع)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+      ${generateReportPrintFooterHtml({ profile })}
+    `;
+
+    openPrintReportWindow({
+      windowTitle: `كشف حساب الخزينة - ${profile.companyName}`,
+      bodyHtml
+    });
   };
 
   return (
@@ -400,23 +486,27 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
           {/* Quick Actions Buttons */}
           <div className="flex items-center gap-2.5 flex-wrap">
             <PrivacyToggleButton />
-            <button
-              onClick={() => setIsWithdrawModalOpen(true)}
-              className="px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/25 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-            >
-              <ArrowDownLeft className="w-4 h-4" />
-              <span>سحب نقدي من الصندوق</span>
-            </button>
+            {hasPermission('COMPANY_FUND_WITHDRAW') && (
+              <button
+                onClick={() => setIsWithdrawModalOpen(true)}
+                className="px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/25 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <ArrowDownLeft className="w-4 h-4" />
+                <span>سحب نقدي من الصندوق</span>
+              </button>
+            )}
 
-            <button
-              onClick={() => setIsDepositModalOpen(true)}
-              className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-            >
-              <ArrowUpRight className="w-4 h-4" />
-              <span>تغذية وإيداع بالصندوق</span>
-            </button>
+            {hasPermission('COMPANY_FUND_WITHDRAW') && (
+              <button
+                onClick={() => setIsDepositModalOpen(true)}
+                className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+                <span>تغذية وإيداع بالصندوق</span>
+              </button>
+            )}
 
-            {setActiveTab && (
+            {setActiveTab && hasPermission('REVENUES_MANAGE') && (
               <button
                 onClick={() => setActiveTab('revenues')}
                 className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-2 border border-slate-700 transition-all cursor-pointer"
@@ -427,7 +517,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
             )}
 
             <button
-              onClick={() => window.print()}
+              onClick={handlePrintCompanyFund}
               className="p-3 rounded-2xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-all cursor-pointer"
               title="طباعة كشف حساب الخزينة"
             >
@@ -693,7 +783,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
 
                       {/* Actions */}
                       <td className="p-4 text-center">
-                        {(isWithdrawal || isDeposit) ? (
+                        {(isWithdrawal || isDeposit) && (hasPermission('COMPANY_FUND_WITHDRAW') || hasPermission('COMPANY_FUND_MANAGE') || hasPermission('REPORTS_EXPORT')) ? (
                           <button
                             onClick={() => handleViewReceipt(row)}
                             className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-all text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -728,6 +818,8 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
         isOpen={isWithdrawReceiptModalOpen}
         onClose={() => setIsWithdrawReceiptModalOpen(false)}
         receipt={selectedWithdrawReceipt}
+        companyProfile={profile}
+        store={store}
       />
 
       {/* Official Deposit Receipt Modal */}
@@ -735,6 +827,8 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
         isOpen={isDepositReceiptModalOpen}
         onClose={() => setIsDepositReceiptModalOpen(false)}
         receipt={selectedDepositReceipt}
+        companyProfile={profile}
+        store={store}
       />
 
       {/* Deposit Capital Modal */}

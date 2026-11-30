@@ -42,6 +42,7 @@ import { SecurityConfirmationModal } from '@/components/common/SecurityConfirmat
 import { ContractDocumentHubModal, getInvoiceNumber, getContractNumber } from '@/components/common/ContractDocumentHubModal';
 import { CollectorReportModal } from '@/components/common/CollectorReportModal';
 import { BorrowerIntroducersModal } from '@/components/common/BorrowerIntroducersModal';
+import { usePermissions } from '@/context/PermissionContext';
 import {
   calculateInstallmentDueStatus,
   getBorrowerDueSummary,
@@ -62,6 +63,42 @@ import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { usePrivacy } from '@/context/PrivacyContext';
 import { evaluateBorrowerCredit, CreditTier } from '@/utils/creditScore';
 import { getCapitalInvestors } from '@/utils/investorSelectors';
+import {
+  BorrowerComplianceFilter,
+  BorrowerGuarantorFilter,
+  BorrowerSortOption,
+  PageSizeOption,
+  extractBorrowerFilterOptions,
+  filterAndSortBorrowers,
+  paginateItems,
+  summarizeFilteredBorrowers
+} from '@/utils/borrowersDirectory';
+import {
+  GuarantorSortOption,
+  GuarantorStatusFilter,
+  ScheduleSortOption,
+  filterAndSortGuarantors,
+  sortScheduleRows
+} from '@/utils/guarantorsDirectory';
+import {
+  buildBorrowersCsv,
+  buildBorrowersExcelHtml,
+  buildGuarantorsCsv,
+  buildGuarantorsExcelHtml,
+  buildSchedulesCsv,
+  buildSchedulesExcelHtml,
+  triggerFileDownload
+} from '@/utils/borrowersExport';
+import {
+  buildBorrowersPrintBodyHtml,
+  buildGuarantorsPrintBodyHtml,
+  buildSchedulesPrintBodyHtml,
+  buildSingleBorrowerProfilePrintBodyHtml,
+  openBorrowersPrintWindow
+} from '@/utils/borrowersExportPrint';
+import { BorrowersControlsBar } from '@/components/common/BorrowersControlsBar';
+import { BorrowersPaginationBar } from '@/components/common/BorrowersPaginationBar';
+import { QuickContactButtons } from '@/components/common/QuickContactButtons';
 
 interface BorrowersViewProps {
   store: SimulationStore;
@@ -110,6 +147,7 @@ interface BorrowersViewProps {
   }) => Promise<any> | any;
   onDeleteBorrower?: (borrowerId: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
   adminPasscode?: string;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type TabMode = 'cards' | 'table' | 'guarantors' | 'schedules';
@@ -153,8 +191,11 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
   onUpdateBorrower,
   onCreateContract,
   onDeleteBorrower,
-  adminPasscode = '2026'
+  adminPasscode = '2026',
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const { lockAll, unlockedItemIds, isPrivacyActive } = usePrivacy();
   const [activeTab, setActiveTab] = useState<TabMode>('cards');
   const [cardLayoutMode, setCardLayoutMode] = useState<'grid' | 'list'>(() => getPersistedBorrowersCardLayout());
@@ -172,7 +213,25 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
   };
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [complianceFilter, setComplianceFilter] = useState<BorrowerComplianceFilter>('ALL');
+  const [guarantorFilter, setGuarantorFilter] = useState<BorrowerGuarantorFilter>('ALL');
+  const [cityFilter, setCityFilter] = useState<string>('ALL');
+  const [introducerFilter, setIntroducerFilter] = useState<string>('ALL');
+  const [investorFilter, setInvestorFilter] = useState<string>('ALL');
+  const [borrowerSort, setBorrowerSort] = useState<BorrowerSortOption>('DEFAULT');
+
+  const [guarantorDepartmentFilter, setGuarantorDepartmentFilter] = useState<string>('ALL');
+  const [guarantorStatusFilter, setGuarantorStatusFilter] = useState<GuarantorStatusFilter>('ALL');
+  const [guarantorSort, setGuarantorSort] = useState<GuarantorSortOption>('NAME_ASC');
+  const [guarantorLayoutMode, setGuarantorLayoutMode] = useState<'cards' | 'table'>('cards');
+
+  const [scheduleSort, setScheduleSort] = useState<ScheduleSortOption>('DUE_ASC');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<PageSizeOption>(25);
+
   const isPrivacyMasked = isPrivacyActive;
+  const canPrintDirectory = hasPermission('COLLECTION_PRINT') || hasPermission('CONTRACTS_PRINT');
+  const canExportDirectory = hasPermission('REPORTS_EXPORT');
   const [refreshCounter, setRefreshCounter] = useState(0);
 
   // Selected Borrower for Details Modal
@@ -442,35 +501,51 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
   // Selected Borrower Object
   const selectedBorrower = store.borrowers.find((b) => b.id === selectedBorrowerId);
 
-  // Filtering Logic
-  const filteredBorrowers = store.borrowers.filter((b) => {
-    const matchesSearch =
-      b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      b.phone.includes(searchQuery) ||
-      b.address.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (b.jobTitle ? b.jobTitle.toLowerCase().includes(searchQuery.toLowerCase()) : false) ||
-      (b.introducedBy ? b.introducedBy.toLowerCase().includes(searchQuery.toLowerCase()) : false) ||
-      b.guarantors.some(
-        (g) =>
-          g.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          g.phone.includes(searchQuery)
-      ) ||
-      store.contracts.some(
-        (c) => c.borrowerId === b.id && (c.contractNumber.toLowerCase().includes(searchQuery.toLowerCase()) || getContractNumber(c).includes(searchQuery.trim()) || getInvoiceNumber(c).includes(searchQuery.trim()))
-      );
+  // Dynamic Filter Options extracted from store
+  const filterOptions = useMemo(
+    () => extractBorrowerFilterOptions(store.borrowers, store.contracts),
+    [store.borrowers, store.contracts]
+  );
 
-    const isSettled = isBorrowerSettled(b);
-    const matchesStatus =
-      statusFilter === 'ALL'
-        ? true
-        : statusFilter === 'ACTIVE'
-        ? !isSettled
-        : statusFilter === 'SETTLED'
-        ? isSettled
-        : b.status === 'DEFAULTED';
+  // Advanced Filtering & Sorting for Borrowers
+  const filteredBorrowers = useMemo(
+    () =>
+      filterAndSortBorrowers(
+        store.borrowers,
+        store.contracts,
+        {
+          searchQuery,
+          statusFilter,
+          complianceFilter,
+          guarantorFilter,
+          cityFilter,
+          introducerFilter,
+          investorFilter,
+          sortBy: borrowerSort
+        },
+        {
+          getContractNo: getContractNumber,
+          getInvoiceNo: getInvoiceNumber
+        }
+      ),
+    [
+      store.borrowers,
+      store.contracts,
+      searchQuery,
+      statusFilter,
+      complianceFilter,
+      guarantorFilter,
+      cityFilter,
+      introducerFilter,
+      investorFilter,
+      borrowerSort
+    ]
+  );
 
-    return matchesSearch && matchesStatus;
-  });
+  const filteredBorrowersSummary = useMemo(
+    () => summarizeFilteredBorrowers(filteredBorrowers, store.contracts),
+    [filteredBorrowers, store.contracts]
+  );
 
   // Global KPIs Calculation
   const totalFinanced = store.borrowers.reduce((sum, b) => sum + b.totalFinancedIQD, 0);
@@ -480,26 +555,30 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
   const settledBorrowersCount = store.borrowers.filter((b) => isBorrowerSettled(b)).length;
   const collectionRate = totalFinanced > 0 ? Math.round((totalRepaid / totalFinanced) * 100) : 0;
 
-  // Flattened Guarantors List for Guarantors Tab
-  const allGuarantors = store.borrowers.flatMap((b) =>
-    b.guarantors.map((g) => ({
-      ...g,
-      borrowerId: b.id,
-      borrowerName: b.name,
-      borrowerStatus: b.status,
-      totalFinancedIQD: b.totalFinancedIQD,
-      remainingDebtIQD: b.remainingDebtIQD
-    }))
-  ).filter(g =>
-    g.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    g.phone.includes(searchQuery) ||
-    g.borrowerName.toLowerCase().includes(searchQuery.toLowerCase())
+  // Filtered & Sorted Guarantors List for Guarantors Tab
+  const allGuarantors = useMemo(
+    () =>
+      filterAndSortGuarantors(store.borrowers, {
+        searchQuery,
+        departmentFilter: guarantorDepartmentFilter,
+        statusFilter: guarantorStatusFilter,
+        sortBy: guarantorSort
+      }),
+    [store.borrowers, searchQuery, guarantorDepartmentFilter, guarantorStatusFilter, guarantorSort]
+  );
+
+  const guarantorsSummary = useMemo(
+    () => ({
+      count: allGuarantors.length,
+      totalDebtIQD: allGuarantors.reduce((sum, g) => sum + (g.remainingDebtIQD || 0), 0)
+    }),
+    [allGuarantors]
   );
 
   // Flattened Installment Schedules across all contracts for Schedules Tab
   const allSchedules = useMemo(() => {
     const today = new Date();
-    return store.contracts.flatMap((c) =>
+    const filtered = store.contracts.flatMap((c) =>
       c.schedules.map((s) => ({
         ...s,
         contractId: c.id,
@@ -531,7 +610,155 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
 
       return matchesSearch && matchesStatus;
     });
-  }, [store.contracts, searchQuery, scheduleFilter]);
+    return sortScheduleRows(filtered, scheduleSort);
+  }, [store.contracts, searchQuery, scheduleFilter, scheduleSort]);
+
+  const schedulesSummary = useMemo(
+    () => ({
+      count: allSchedules.length,
+      totalAmountIQD: allSchedules.reduce((sum, s) => sum + (s.amountIQD || 0), 0)
+    }),
+    [allSchedules]
+  );
+
+  const paginatedBorrowers = useMemo(
+    () => paginateItems(filteredBorrowers, currentPage, pageSize),
+    [filteredBorrowers, currentPage, pageSize]
+  );
+  const paginatedGuarantors = useMemo(
+    () => paginateItems(allGuarantors, currentPage, pageSize),
+    [allGuarantors, currentPage, pageSize]
+  );
+  const paginatedSchedules = useMemo(
+    () => paginateItems(allSchedules, currentPage, pageSize),
+    [allSchedules, currentPage, pageSize]
+  );
+
+  const activeAdvancedFilterCount =
+    activeTab === 'guarantors'
+      ? (guarantorDepartmentFilter !== 'ALL' ? 1 : 0) + (guarantorStatusFilter !== 'ALL' ? 1 : 0)
+      : (complianceFilter !== 'ALL' ? 1 : 0) +
+        (guarantorFilter !== 'ALL' ? 1 : 0) +
+        (cityFilter !== 'ALL' ? 1 : 0) +
+        (introducerFilter !== 'ALL' ? 1 : 0) +
+        (investorFilter !== 'ALL' ? 1 : 0);
+
+  const hasAnyFilterOrSearch =
+    Boolean(searchQuery.trim()) ||
+    statusFilter !== 'ALL' ||
+    scheduleFilter !== 'ALL' ||
+    activeAdvancedFilterCount > 0;
+
+  const handleResetAllFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setComplianceFilter('ALL');
+    setGuarantorFilter('ALL');
+    setCityFilter('ALL');
+    setIntroducerFilter('ALL');
+    setInvestorFilter('ALL');
+    setGuarantorDepartmentFilter('ALL');
+    setGuarantorStatusFilter('ALL');
+    setScheduleFilter('ALL');
+    setCurrentPage(1);
+  };
+
+  const buildFilterSummaryText = () => {
+    const parts: string[] = [];
+    if (searchQuery.trim()) parts.push(`بحث: ${searchQuery.trim()}`);
+    if (activeTab === 'cards' || activeTab === 'table') {
+      if (statusFilter !== 'ALL') parts.push(`الحالة: ${statusFilter === 'ACTIVE' ? 'نشط' : statusFilter === 'SETTLED' ? 'مسدد' : 'متعثر'}`);
+      if (complianceFilter !== 'ALL') parts.push(`الالتزام: ${complianceFilter}`);
+      if (guarantorFilter !== 'ALL') parts.push(guarantorFilter === 'WITH_GUARANTOR' ? 'لديه كفيل' : 'بدون كفيل');
+      if (cityFilter !== 'ALL') parts.push(`المدينة: ${cityFilter}`);
+      if (introducerFilter !== 'ALL') parts.push(`المعرّف: ${introducerFilter}`);
+      if (investorFilter !== 'ALL') {
+        const invName = filterOptions.investors.find((i) => i.id === investorFilter)?.name;
+        if (invName) parts.push(`الممول: ${invName}`);
+      }
+    } else if (activeTab === 'guarantors') {
+      if (guarantorDepartmentFilter !== 'ALL') parts.push(`الدائرة: ${guarantorDepartmentFilter}`);
+      if (guarantorStatusFilter !== 'ALL') parts.push(guarantorStatusFilter === 'ACTIVE' ? 'ذمة قائمة' : 'مسدد');
+    } else if (scheduleFilter !== 'ALL') {
+      parts.push(`فلتر الأقساط: ${scheduleFilter}`);
+    }
+    return parts.length > 0 ? parts.join(' • ') : undefined;
+  };
+
+  const handlePrintCurrentTab = () => {
+    if (!canPrintDirectory) {
+      showToast('عذراً، لا تملك صلاحية طباعة الكشوفات والتقارير');
+      return;
+    }
+    const opts = { maskSensitive: isPrivacyMasked, filterSummary: buildFilterSummaryText() };
+    const companyName = store.companyProfile?.companyName || 'تقرير رسمي';
+    if (activeTab === 'guarantors') {
+      openBorrowersPrintWindow(`سجل الكفلاء - ${companyName}`, buildGuarantorsPrintBodyHtml(allGuarantors, store.companyProfile, opts));
+    } else if (activeTab === 'schedules') {
+      openBorrowersPrintWindow(`جدول الأقساط - ${companyName}`, buildSchedulesPrintBodyHtml(allSchedules, store.companyProfile, opts));
+    } else {
+      openBorrowersPrintWindow(
+        `سجل الزبائن - ${companyName}`,
+        buildBorrowersPrintBodyHtml(filteredBorrowers, store.contracts, store.companyProfile, opts),
+        { orientation: 'landscape' }
+      );
+    }
+    if (isPrivacyMasked) {
+      showToast('تم فتح الطباعة بوضع الخصوصية (إخفاء البيانات الحساسة)');
+    }
+  };
+
+  const handleExportExcelCurrentTab = () => {
+    if (!canExportDirectory) {
+      showToast('عذراً، لا تملك صلاحية تصدير البيانات');
+      return;
+    }
+    const todayStr = new Date().toISOString().split('T')[0];
+    const opts = { maskSensitive: isPrivacyMasked, filterSummary: buildFilterSummaryText() };
+    if (activeTab === 'guarantors') {
+      triggerFileDownload(buildGuarantorsExcelHtml(allGuarantors, store.companyProfile, opts), `سجل_الكفلاء_${todayStr}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    } else if (activeTab === 'schedules') {
+      triggerFileDownload(buildSchedulesExcelHtml(allSchedules, store.companyProfile, opts), `جدول_الأقساط_${todayStr}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    } else {
+      triggerFileDownload(buildBorrowersExcelHtml(filteredBorrowers, store.contracts, store.companyProfile, opts), `سجل_الزبائن_${todayStr}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    }
+    showToast(isPrivacyMasked ? 'تم تصدير Excel بوضع الخصوصية (بيانات مقنّعة)' : 'تم تصدير ملف Excel بنجاح');
+  };
+
+  const handleExportCsvCurrentTab = () => {
+    if (!canExportDirectory) {
+      showToast('عذراً، لا تملك صلاحية تصدير البيانات');
+      return;
+    }
+    const todayStr = new Date().toISOString().split('T')[0];
+    const opts = { maskSensitive: isPrivacyMasked, filterSummary: buildFilterSummaryText() };
+    if (activeTab === 'guarantors') {
+      triggerFileDownload(buildGuarantorsCsv(allGuarantors, store.companyProfile, opts), `سجل_الكفلاء_${todayStr}.csv`, 'text/csv;charset=utf-8;');
+    } else if (activeTab === 'schedules') {
+      triggerFileDownload(buildSchedulesCsv(allSchedules, store.companyProfile, opts), `جدول_الأقساط_${todayStr}.csv`, 'text/csv;charset=utf-8;');
+    } else {
+      triggerFileDownload(buildBorrowersCsv(filteredBorrowers, store.contracts, store.companyProfile, opts), `سجل_الزبائن_${todayStr}.csv`, 'text/csv;charset=utf-8;');
+    }
+    showToast(isPrivacyMasked ? 'تم تصدير CSV بوضع الخصوصية (بيانات مقنّعة)' : 'تم تصدير ملف CSV بنجاح');
+  };
+
+  const handlePrintSingleBorrower = (borrower: Borrower) => {
+    if (!canPrintDirectory) {
+      showToast('عذراً، لا تملك صلاحية طباعة ملفات الزبائن');
+      return;
+    }
+    const bodyHtml = buildSingleBorrowerProfilePrintBodyHtml({
+      borrower,
+      contracts: store.contracts,
+      profile: store.companyProfile,
+      getContractNo: getContractNumber,
+      maskSensitive: isPrivacyMasked
+    });
+    openBorrowersPrintWindow(
+      `ملف الزبون - ${isPrivacyMasked ? 'سري' : borrower.name}`,
+      bodyHtml
+    );
+  };
 
   // Helper to calculate contract pricing and profit (Deducts down payment from item cost, multiplies remainder by profit %)
   const calculatePricingFromProfitPercent = (
@@ -709,6 +936,10 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
 
   // Helper to open the Issue Contract Modal for a specific borrower
   const openIssueContractModalForBorrower = (b: Borrower) => {
+    if (!hasPermission('CONTRACTS_CREATE')) {
+      alert('عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة');
+      return;
+    }
     setNewContractBorrower(b);
     let defaultInvestorId = store.investors[0]?.id || 'COMPANY_MAIN';
 
@@ -872,6 +1103,10 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
   // Handle Issue Contract Submit
   const handleIssueContractSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('CONTRACTS_CREATE')) {
+      alert('عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة');
+      return;
+    }
     if (isSubmittingContract) return;
     if (!contractFormData.borrowerId) {
       alert('يرجى اختيار الزبون الخاص بالعقد');
@@ -997,6 +1232,10 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
 
   // Handle Pay Installment
   const handlePay = async (contractId: string, scheduleId: string, paidDate?: string) => {
+    if (!hasPermission('INSTALLMENTS_PAY')) {
+      alert('عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط');
+      return;
+    }
     if (payingScheduleId === scheduleId) return;
     setPayingScheduleId(scheduleId);
     try {
@@ -1060,26 +1299,30 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
           </button>
 
           {/* Debt Collector Field Report Trigger */}
-          <button
-            onClick={() => {
-              setCollectorReportFilter('ALL');
-              setIsCollectorReportOpen(true);
-            }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
-            title="طباعة كشف المتابعة الميدانية والاتصال بالمتأخرين"
-          >
-            <Printer className="w-4 h-4 text-amber-400" />
-            <span>كشف المحصل الميداني</span>
-          </button>
+          {(hasPermission('COLLECTION_PRINT') || hasPermission('INSTALLMENTS_PAY')) && (
+            <button
+              onClick={() => {
+                setCollectorReportFilter('ALL');
+                setIsCollectorReportOpen(true);
+              }}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
+              title="طباعة كشف المتابعة الميدانية والاتصال بالمتأخرين"
+            >
+              <Printer className="w-4 h-4 text-amber-400" />
+              <span>كشف المحصل الميداني</span>
+            </button>
+          )}
 
           {/* New Borrower Action Button */}
-          <button
-            onClick={() => setIsAddBorrowerOpen(true)}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-sm transition-all shadow-lg shadow-purple-900/30 hover:scale-[1.02] active:scale-[0.98]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>تسجيل زبون جديد</span>
-          </button>
+          {hasPermission('BORROWERS_MANAGE') && (
+            <button
+              onClick={() => setIsAddBorrowerOpen(true)}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-sm transition-all shadow-lg shadow-purple-900/30 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>تسجيل زبون جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1168,13 +1411,13 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
             placeholder="البحث باسم الزبون، رقم الهاتف، العنوان، اسم الكفيل، أو رقم العقد..."
             className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-purple-500 transition-all"
           />
           {searchQuery && (
             <button
-              onClick={() => setSearchQuery('')}
+              onClick={() => { setSearchQuery(''); setCurrentPage(1); }}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
             >
               <X className="w-3.5 h-3.5" />
@@ -1189,7 +1432,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
           </span>
           <div className="flex flex-wrap items-center gap-1 bg-slate-950 p-1.5 rounded-xl border border-slate-800 text-xs">
             <button
-              onClick={() => setStatusFilter('ALL')}
+              onClick={() => { setStatusFilter('ALL'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg transition-all ${
                 statusFilter === 'ALL'
                   ? 'bg-purple-600 text-white font-bold shadow'
@@ -1199,7 +1442,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               الكل ({store.borrowers.length})
             </button>
             <button
-              onClick={() => setStatusFilter('ACTIVE')}
+              onClick={() => { setStatusFilter('ACTIVE'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg transition-all ${
                 statusFilter === 'ACTIVE'
                   ? 'bg-emerald-600 text-white font-bold shadow'
@@ -1209,7 +1452,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               نشط ({activeBorrowersCount})
             </button>
             <button
-              onClick={() => setStatusFilter('SETTLED')}
+              onClick={() => { setStatusFilter('SETTLED'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg transition-all ${
                 statusFilter === 'SETTLED'
                   ? 'bg-blue-600 text-white font-bold shadow'
@@ -1256,7 +1499,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
           {/* Main Tabs */}
           <div className="flex flex-wrap items-center gap-1 bg-slate-950 p-1.5 rounded-xl border border-slate-800 text-xs">
             <button
-              onClick={() => setActiveTab('cards')}
+              onClick={() => { setActiveTab('cards'); setCurrentPage(1); }}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
                 activeTab === 'cards'
                   ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
@@ -1268,7 +1511,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             </button>
 
             <button
-              onClick={() => setActiveTab('table')}
+              onClick={() => { setActiveTab('table'); setCurrentPage(1); }}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
                 activeTab === 'table'
                   ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
@@ -1280,7 +1523,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             </button>
 
             <button
-              onClick={() => setActiveTab('guarantors')}
+              onClick={() => { setActiveTab('guarantors'); setCurrentPage(1); }}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
                 activeTab === 'guarantors'
                   ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
@@ -1292,7 +1535,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             </button>
 
             <button
-              onClick={() => setActiveTab('schedules')}
+              onClick={() => { setActiveTab('schedules'); setCurrentPage(1); }}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-all ${
                 activeTab === 'schedules'
                   ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
@@ -1306,6 +1549,44 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
         </div>
       </div>
 
+      {/* Advanced Filters, Sorting, Filtered Summary & Print/Export Toolbar */}
+      <BorrowersControlsBar
+        activeTab={activeTab}
+        filterOptions={filterOptions}
+        complianceFilter={complianceFilter}
+        onComplianceFilterChange={(v) => { setComplianceFilter(v); setCurrentPage(1); }}
+        guarantorFilter={guarantorFilter}
+        onGuarantorFilterChange={(v) => { setGuarantorFilter(v); setCurrentPage(1); }}
+        cityFilter={cityFilter}
+        onCityFilterChange={(v) => { setCityFilter(v); setCurrentPage(1); }}
+        introducerFilter={introducerFilter}
+        onIntroducerFilterChange={(v) => { setIntroducerFilter(v); setCurrentPage(1); }}
+        investorFilter={investorFilter}
+        onInvestorFilterChange={(v) => { setInvestorFilter(v); setCurrentPage(1); }}
+        borrowerSort={borrowerSort}
+        onBorrowerSortChange={(v) => { setBorrowerSort(v); setCurrentPage(1); }}
+        guarantorDepartmentFilter={guarantorDepartmentFilter}
+        onGuarantorDepartmentFilterChange={(v) => { setGuarantorDepartmentFilter(v); setCurrentPage(1); }}
+        guarantorStatusFilter={guarantorStatusFilter}
+        onGuarantorStatusFilterChange={(v) => { setGuarantorStatusFilter(v); setCurrentPage(1); }}
+        guarantorSort={guarantorSort}
+        onGuarantorSortChange={(v) => { setGuarantorSort(v); setCurrentPage(1); }}
+        scheduleSort={scheduleSort}
+        onScheduleSortChange={(v) => { setScheduleSort(v); setCurrentPage(1); }}
+        activeFilterCount={activeAdvancedFilterCount}
+        hasAnyFilterOrSearch={hasAnyFilterOrSearch}
+        onResetFilters={handleResetAllFilters}
+        filteredSummary={filteredBorrowersSummary}
+        guarantorsSummary={guarantorsSummary}
+        schedulesSummary={schedulesSummary}
+        isPrivacyMasked={isPrivacyMasked}
+        canPrint={canPrintDirectory}
+        canExport={canExportDirectory}
+        onPrintCurrentTab={handlePrintCurrentTab}
+        onExportExcelCurrentTab={handleExportExcelCurrentTab}
+        onExportCsvCurrentTab={handleExportCsvCurrentTab}
+      />
+
       {/* TAB 1: Borrowers Cards Grid View (Compact 4-5 Columns / List View) */}
       {activeTab === 'cards' && (
         filteredBorrowers.length === 0 ? (
@@ -1314,10 +1595,12 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             <h3 className="text-lg font-bold text-white">لا يوجد زبائن يطابقون معايير البحث</h3>
             <p className="text-xs text-slate-400 mt-1">جرّب تغيير عبارة البحث أو الفلتر المالي</p>
           </div>
-        ) : cardLayoutMode === 'grid' ? (
-          /* 4 to 5 Columns Compact Grid View */
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
-            {filteredBorrowers.map((b) => {
+        ) : (
+          <div className="space-y-4">
+            {cardLayoutMode === 'grid' ? (
+              /* 4 to 5 Columns Compact Grid View */
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+                {paginatedBorrowers.pageItems.map((b) => {
               const borrowerContracts = store.contracts.filter((c) => c.borrowerId === b.id);
               const pctRepaid =
                 b.totalFinancedIQD > 0
@@ -1447,13 +1730,15 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
 
                   {/* Compact Toolbar Action Buttons */}
                   <div className="pt-2 flex items-center justify-between gap-1 border-t border-slate-800/60 text-[11px]">
-                    <button
-                      onClick={() => openIssueContractModalForBorrower(b)}
-                      className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
-                      title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                    </button>
+                    {hasPermission('CONTRACTS_CREATE') && (
+                      <button
+                        onClick={() => openIssueContractModalForBorrower(b)}
+                        className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
+                        title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                      </button>
+                    )}
 
                     <button
                       onClick={() => setSelectedBorrowerId(b.id)}
@@ -1463,32 +1748,38 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                       <Eye className="w-3.5 h-3.5" />
                     </button>
 
-                    <button
-                      onClick={() => openEditModal(b)}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 transition-colors border border-slate-700/50"
-                      title="تعديل بيانات الزبون"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
+                    {hasPermission('BORROWERS_MANAGE') && (
+                      <button
+                        onClick={() => openEditModal(b)}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 transition-colors border border-slate-700/50"
+                        title="تعديل بيانات الزبون"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => {
-                        setGuarantorTargetBorrowerId(b.id);
-                        setIsAddGuarantorOpen(true);
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-purple-500/20 text-slate-300 hover:text-purple-300 transition-colors border border-slate-700/50"
-                      title="إضافة كفيل"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                    </button>
+                    {hasPermission('BORROWERS_MANAGE') && (
+                      <button
+                        onClick={() => {
+                          setGuarantorTargetBorrowerId(b.id);
+                          setIsAddGuarantorOpen(true);
+                        }}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-purple-500/20 text-slate-300 hover:text-purple-300 transition-colors border border-slate-700/50"
+                        title="إضافة كفيل"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => handleDeleteBorrower(b.id, b.name)}
-                      className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors border border-red-500/20"
-                      title="حذف الزبون"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {hasPermission('BORROWERS_DELETE') && (
+                      <button
+                        onClick={() => handleDeleteBorrower(b.id, b.name)}
+                        className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors border border-red-500/20"
+                        title="حذف الزبون"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1497,7 +1788,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
         ) : (
           /* List Mode */
           <div className="space-y-3">
-            {filteredBorrowers.map((b) => {
+            {paginatedBorrowers.pageItems.map((b) => {
               const borrowerContracts = store.contracts.filter((c) => c.borrowerId === b.id);
               const pctRepaid =
                 b.totalFinancedIQD > 0
@@ -1589,14 +1880,16 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => openIssueContractModalForBorrower(b)}
-                        className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 font-bold text-xs transition-all border border-emerald-500/30 flex items-center gap-1"
-                        title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>إصدار عقد / فاتورة</span>
-                      </button>
+                      {hasPermission('CONTRACTS_CREATE') && (
+                        <button
+                          onClick={() => openIssueContractModalForBorrower(b)}
+                          className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 font-bold text-xs transition-all border border-emerald-500/30 flex items-center gap-1"
+                          title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>إصدار عقد / فاتورة</span>
+                        </button>
+                      )}
 
                       <button
                         onClick={() => setSelectedBorrowerId(b.id)}
@@ -1606,43 +1899,63 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                         <span>كشف الحساب</span>
                       </button>
 
-                      <button
-                        onClick={() => openEditModal(b)}
-                        className="p-2 rounded-xl bg-slate-800 hover:bg-amber-500/20 text-amber-300 transition-all border border-slate-700"
-                        title="تعديل الزبون"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                      {hasPermission('BORROWERS_MANAGE') && (
+                        <button
+                          onClick={() => openEditModal(b)}
+                          className="p-2 rounded-xl bg-slate-800 hover:bg-amber-500/20 text-amber-300 transition-all border border-slate-700"
+                          title="تعديل الزبون"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
 
-                      <button
-                        onClick={() => {
-                          setGuarantorTargetBorrowerId(b.id);
-                          setIsAddGuarantorOpen(true);
-                        }}
-                        className="p-2 rounded-xl bg-slate-800 hover:bg-purple-500/20 text-purple-300 transition-all border border-slate-700"
-                        title="إضافة كفيل"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                      </button>
+                      {hasPermission('BORROWERS_MANAGE') && (
+                        <button
+                          onClick={() => {
+                            setGuarantorTargetBorrowerId(b.id);
+                            setIsAddGuarantorOpen(true);
+                          }}
+                          className="p-2 rounded-xl bg-slate-800 hover:bg-purple-500/20 text-purple-300 transition-all border border-slate-700"
+                          title="إضافة كفيل"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
 
-                      <button
-                        onClick={() => handleDeleteBorrower(b.id, b.name)}
-                        className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-all border border-red-500/20"
-                        title="حذف الزبون"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {hasPermission('BORROWERS_DELETE') && (
+                        <button
+                          onClick={() => handleDeleteBorrower(b.id, b.name)}
+                          className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-all border border-red-500/20"
+                          title="حذف الزبون"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               );
             })}
           </div>
+        )}
+            <BorrowersPaginationBar
+              currentPage={paginatedBorrowers.safePage}
+              totalPages={paginatedBorrowers.totalPages}
+              pageSize={pageSize}
+              totalItems={paginatedBorrowers.totalItems}
+              startIndex={paginatedBorrowers.startIndex}
+              endIndex={paginatedBorrowers.endIndex}
+              itemLabel="زبون"
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
+            />
+          </div>
         )
       )}
 
       {/* TAB 2: Comprehensive Table View */}
       {activeTab === 'table' && (
+        <div className="space-y-4">
         <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -1666,7 +1979,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredBorrowers.map((b) => (
+                  paginatedBorrowers.pageItems.map((b) => (
                     <tr key={b.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="p-4">
                         <div className="flex items-center gap-2">
@@ -1686,8 +1999,14 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                             );
                           })()}
                         </div>
-                        <p className="text-slate-400 text-[11px] flex items-center gap-2 mt-0.5">
-                          <span>{maskText(b.phone)}</span>
+                        <p className="text-slate-400 text-[11px] flex items-center gap-2 mt-0.5 flex-wrap">
+                          <span className="font-mono">{maskText(b.phone)}</span>
+                          <QuickContactButtons
+                            phone={b.phone}
+                            recipientName={b.name}
+                            isPrivacyMasked={isPrivacyMasked}
+                            onCopied={showToast}
+                          />
                           <span>•</span>
                           <span>{b.address}</span>
                         </p>
@@ -1705,14 +2024,24 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                       </td>
                       <td className="p-4">
                         <div className="space-y-1">
-                          {b.guarantors.map((g, i) => (
-                            <div key={i} className="text-slate-300 text-[11px]">
-                              <span className="text-white font-semibold">
-                                <PrivacyMaskedText id={`bor-tbl-g-${b.id}-${i}`} value={g.name} label={`الكفيل: ${g.name}`} size="xs" />
-                              </span>{' '}
-                              <span className="text-slate-500">({maskText(g.phone)})</span>
-                            </div>
-                          ))}
+                          {b.guarantors.length === 0 ? (
+                            <span className="text-rose-400 text-[11px] font-semibold">بدون كفيل</span>
+                          ) : (
+                            b.guarantors.map((g, i) => (
+                              <div key={i} className="text-slate-300 text-[11px] flex items-center gap-1.5 flex-wrap">
+                                <span className="text-white font-semibold">
+                                  <PrivacyMaskedText id={`bor-tbl-g-${b.id}-${i}`} value={g.name} label={`الكفيل: ${g.name}`} size="xs" />
+                                </span>
+                                <span className="text-slate-500 font-mono">({maskText(g.phone)})</span>
+                                <QuickContactButtons
+                                  phone={g.phone}
+                                  recipientName={g.name}
+                                  isPrivacyMasked={isPrivacyMasked}
+                                  onCopied={showToast}
+                                />
+                              </div>
+                            ))
+                          )}
                         </div>
                       </td>
                       <td className="p-4 font-bold text-white">{maskMoney(b.totalFinancedIQD, `bor-tbl-fin-${b.id}`, `ممنوح: ${b.name}`)}</td>
@@ -1759,14 +2088,16 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                       </td>
                       <td className="p-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => openIssueContractModalForBorrower(b)}
-                            className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-bold transition-all text-[11px] flex items-center gap-1"
-                            title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>عقد/فاتورة</span>
-                          </button>
+                          {hasPermission('CONTRACTS_CREATE') && (
+                            <button
+                              onClick={() => openIssueContractModalForBorrower(b)}
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-bold transition-all text-[11px] flex items-center gap-1"
+                              title="إصدار فاتورة بيع وعقد تقسيط لهذا الزبون"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>عقد/فاتورة</span>
+                            </button>
+                          )}
 
                           <button
                             onClick={() => setSelectedBorrowerId(b.id)}
@@ -1776,21 +2107,25 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                             عرض التفاصيل
                           </button>
 
-                          <button
-                            onClick={() => openEditModal(b)}
-                            className="p-1.5 rounded-xl bg-slate-800 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 transition-colors border border-slate-700"
-                            title="تعديل بيانات الزبون"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('BORROWERS_MANAGE') && (
+                            <button
+                              onClick={() => openEditModal(b)}
+                              className="p-1.5 rounded-xl bg-slate-800 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 transition-colors border border-slate-700"
+                              title="تعديل بيانات الزبون"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleDeleteBorrower(b.id, b.name)}
-                            className="p-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors border border-red-500/20"
-                            title="حذف الزبون"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('BORROWERS_DELETE') && (
+                            <button
+                              onClick={() => handleDeleteBorrower(b.id, b.name)}
+                              className="p-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors border border-red-500/20"
+                              title="حذف الزبون"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1800,35 +2135,80 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             </table>
           </div>
         </div>
+        <BorrowersPaginationBar
+          currentPage={paginatedBorrowers.safePage}
+          totalPages={paginatedBorrowers.totalPages}
+          pageSize={pageSize}
+          totalItems={paginatedBorrowers.totalItems}
+          startIndex={paginatedBorrowers.startIndex}
+          endIndex={paginatedBorrowers.endIndex}
+          itemLabel="زبون"
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
+        />
+        </div>
       )}
 
       {/* TAB 3: Guarantors & Securities Registry */}
       {activeTab === 'guarantors' && (
         <div className="space-y-4">
-          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex items-center justify-between text-xs text-slate-300">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
             <span className="font-bold flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-purple-400" />
               <span>سجل كافة الكفلاء الضامنين للذمم المالية القائمة ({allGuarantors.length})</span>
             </span>
-            <span className="text-slate-400">ملاحظة: كافة الكفلاء ملزمون قانونياً بسداد الأقساط عند التعثر</span>
+
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="text-slate-400 hidden lg:inline">ملاحظة: كافة الكفلاء ملزمون قانونياً بسداد الأقساط عند التعثر</span>
+              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setGuarantorLayoutMode('cards')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                    guarantorLayoutMode === 'cards' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>بطاقات</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuarantorLayoutMode('table')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                    guarantorLayoutMode === 'table' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>جدول</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {allGuarantors.length === 0 ? (
-              <div className="col-span-full bg-slate-900/60 p-12 rounded-3xl border border-slate-800 text-center">
-                <ShieldCheck className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-white">لا يوجد كفلاء مطبقون لمعيار البحث</h3>
-              </div>
-            ) : (
-              allGuarantors.map((g, idx) => (
+          {allGuarantors.length === 0 ? (
+            <div className="bg-slate-900/60 p-12 rounded-3xl border border-slate-800 text-center">
+              <ShieldCheck className="w-12 h-12 text-slate-600 mx-auto mb-3" />
+              <h3 className="text-lg font-bold text-white">لا يوجد كفلاء مطابقون لمعيار البحث</h3>
+            </div>
+          ) : guarantorLayoutMode === 'cards' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {paginatedGuarantors.pageItems.map((g, idx) => (
                 <div
-                  key={idx}
+                  key={`${g.borrowerId}-${g.nationalId}-${idx}`}
                   className="bg-slate-900 p-5 rounded-2xl border border-slate-800 space-y-3 shadow-lg hover:border-purple-500/40 transition-all"
                 >
                   <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                     <div>
-                      <h4 className="font-bold text-white text-base">{g.name}</h4>
-                      <p className="text-xs text-slate-400 mt-0.5">هاتف: {maskText(g.phone)}</p>
+                      <h4 className="font-bold text-white text-base">{maskText(g.name)}</h4>
+                      <div className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                        <span className="font-mono">{maskText(g.phone)}</span>
+                        <QuickContactButtons
+                          phone={g.phone}
+                          recipientName={g.name}
+                          isPrivacyMasked={isPrivacyMasked}
+                          onCopied={showToast}
+                        />
+                      </div>
                     </div>
                     <span className="p-2 rounded-xl bg-purple-500/10 text-purple-400">
                       <ShieldCheck className="w-5 h-5" />
@@ -1838,28 +2218,109 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                   <div className="space-y-1.5 text-xs text-slate-300 bg-slate-950/60 p-3 rounded-xl border border-slate-800/60">
                     <p className="flex items-center justify-between">
                       <span className="text-slate-400">المكفول:</span>
-                      <strong className="text-white">{g.borrowerName}</strong>
+                      <strong className="text-white">{maskText(g.borrowerName)}</strong>
                     </p>
                     <p className="flex items-center justify-between">
                       <span className="text-slate-400">الذمة المكفولة:</span>
-                      <strong className="text-purple-300">{maskMoney(g.remainingDebtIQD, `bor-guar-rem-${g.borrowerId}-${g.phone}`, `كفالة: ${g.borrowerName}`)}</strong>
+                      <strong className="text-purple-300">{maskMoney(g.remainingDebtIQD, `bor-guar-rem-${g.borrowerId}-${g.phone}-${idx}`, `كفالة: ${g.borrowerName}`)}</strong>
                     </p>
                     <p className="flex items-center justify-between">
                       <span className="text-slate-400">البطاقة الوطنية:</span>
-                      <span className="text-slate-300 font-mono text-[11px]">{maskText(g.nationalId)}</span>
+                      <span className="text-slate-300 font-mono text-[11px]">{maskText(g.nationalId || '-')}</span>
                     </p>
+                    {g.department && (
+                      <p className="flex items-center justify-between">
+                        <span className="text-slate-400">الدائرة:</span>
+                        <span className="text-slate-200">{g.department}</span>
+                      </p>
+                    )}
+                    {(g.letterNumber || g.letterDate) && (
+                      <p className="flex items-center justify-between">
+                        <span className="text-slate-400">كتاب التأييد:</span>
+                        <span className="text-slate-300 font-mono text-[11px]">{[g.letterNumber, g.letterDate].filter(Boolean).join(' / ')}</span>
+                      </p>
+                    )}
                   </div>
 
                   <button
                     onClick={() => setSelectedBorrowerId(g.borrowerId)}
-                    className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-300 text-xs font-bold transition-all border border-slate-700"
+                    className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-300 text-xs font-bold transition-all border border-slate-700 cursor-pointer"
                   >
                     عرض ملف الزبون المكفول
                   </button>
                 </div>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-slate-950/80 text-slate-400 font-bold border-b border-slate-800">
+                    <tr>
+                      <th className="p-3.5 text-center w-10">ت</th>
+                      <th className="p-3.5">اسم الكفيل والهاتف</th>
+                      <th className="p-3.5">رقم الهوية</th>
+                      <th className="p-3.5">الدائرة الحكومية</th>
+                      <th className="p-3.5">كتاب التأييد</th>
+                      <th className="p-3.5">الزبون المكفول</th>
+                      <th className="p-3.5">الذمة المكفولة</th>
+                      <th className="p-3.5 text-center">الحالة</th>
+                      <th className="p-3.5 text-center">الإجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {paginatedGuarantors.pageItems.map((g, idx) => (
+                      <tr key={`${g.borrowerId}-${g.nationalId}-${idx}`} className="hover:bg-slate-800/40 transition-colors">
+                        <td className="p-3.5 text-center font-mono text-slate-400">{paginatedGuarantors.startIndex + idx + 1}</td>
+                        <td className="p-3.5">
+                          <p className="font-bold text-white">{maskText(g.name)}</p>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-400">
+                            <span className="font-mono">{maskText(g.phone)}</span>
+                            <QuickContactButtons
+                              phone={g.phone}
+                              recipientName={g.name}
+                              isPrivacyMasked={isPrivacyMasked}
+                              onCopied={showToast}
+                            />
+                          </div>
+                        </td>
+                        <td className="p-3.5 font-mono text-slate-300">{maskText(g.nationalId || '-')}</td>
+                        <td className="p-3.5 text-slate-200">{g.department || '-'}</td>
+                        <td className="p-3.5 font-mono text-[11px] text-slate-300">{[g.letterNumber, g.letterDate].filter(Boolean).join(' / ') || '-'}</td>
+                        <td className="p-3.5 font-bold text-white">{maskText(g.borrowerName)}</td>
+                        <td className="p-3.5 font-bold text-purple-300">{maskMoney(g.remainingDebtIQD, `bor-guar-tbl-${g.borrowerId}-${idx}`, `كفالة: ${g.borrowerName}`)}</td>
+                        <td className="p-3.5 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${g.isSettled ? 'bg-blue-500/10 text-blue-300 border-blue-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'}`}>
+                            {g.isSettled ? 'مسدد' : 'ذمة قائمة'}
+                          </span>
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <button
+                            onClick={() => setSelectedBorrowerId(g.borrowerId)}
+                            className="px-2.5 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 font-bold text-[11px] cursor-pointer"
+                          >
+                            ملف الزبون
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <BorrowersPaginationBar
+            currentPage={paginatedGuarantors.safePage}
+            totalPages={paginatedGuarantors.totalPages}
+            pageSize={pageSize}
+            totalItems={paginatedGuarantors.totalItems}
+            startIndex={paginatedGuarantors.startIndex}
+            endIndex={paginatedGuarantors.endIndex}
+            itemLabel="كفيل"
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
+          />
         </div>
       )}
 
@@ -1897,7 +2358,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
           {/* Schedule Status Sub-Filter */}
           <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 p-2 rounded-xl border border-slate-800 text-xs">
             <button
-              onClick={() => setScheduleFilter('ALL')}
+              onClick={() => { setScheduleFilter('ALL'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 scheduleFilter === 'ALL'
                   ? 'bg-purple-600 text-white shadow'
@@ -1907,7 +2368,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               الكل
             </button>
             <button
-              onClick={() => setScheduleFilter('OVERDUE')}
+              onClick={() => { setScheduleFilter('OVERDUE'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 scheduleFilter === 'OVERDUE'
                   ? 'bg-rose-600 text-white shadow'
@@ -1917,7 +2378,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               المتأخرون عن السداد
             </button>
             <button
-              onClick={() => setScheduleFilter('DUE_TODAY')}
+              onClick={() => { setScheduleFilter('DUE_TODAY'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 scheduleFilter === 'DUE_TODAY'
                   ? 'bg-blue-600 text-white shadow'
@@ -1927,7 +2388,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               يستحقون اليوم
             </button>
             <button
-              onClick={() => setScheduleFilter('UPCOMING')}
+              onClick={() => { setScheduleFilter('UPCOMING'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 scheduleFilter === 'UPCOMING'
                   ? 'bg-amber-600 text-white shadow'
@@ -1937,7 +2398,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               قريباً (خلال 7 أيام)
             </button>
             <button
-              onClick={() => setScheduleFilter('PAID')}
+              onClick={() => { setScheduleFilter('PAID'); setCurrentPage(1); }}
               className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                 scheduleFilter === 'PAID'
                   ? 'bg-emerald-600 text-white shadow'
@@ -1971,7 +2432,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  allSchedules.map((s) => (
+                  paginatedSchedules.pageItems.map((s) => (
                     <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="p-4 font-bold text-white">
                         قسط #{s.installmentNumber}{' '}
@@ -2011,13 +2472,15 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                       <td className="p-4 text-center">
                         {s.status === 'PAID' ? (
                           <span className="text-slate-500 font-bold text-[11px]">مكتمل</span>
-                        ) : (
+                        ) : hasPermission('INSTALLMENTS_PAY') ? (
                           <button
                             onClick={() => handlePay(s.contractId, s.id)}
-                            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold transition-all text-[11px] shadow-md"
+                            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold transition-all text-[11px] shadow-md cursor-pointer"
                           >
                             تسديد القسط
                           </button>
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">غير مسدد</span>
                         )}
                       </td>
                     </tr>
@@ -2026,6 +2489,17 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
               </tbody>
             </table>
           </div>
+          <BorrowersPaginationBar
+            currentPage={paginatedSchedules.safePage}
+            totalPages={paginatedSchedules.totalPages}
+            pageSize={pageSize}
+            totalItems={paginatedSchedules.totalItems}
+            startIndex={paginatedSchedules.startIndex}
+            endIndex={paginatedSchedules.endIndex}
+            itemLabel="قسط"
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => { setPageSize(size); setCurrentPage(1); }}
+          />
         </div>
       )}
 
@@ -2416,7 +2890,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl space-y-6 p-6 max-h-[90vh] overflow-y-auto relative cursor-default"
+            className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-5xl xl:max-w-6xl overflow-hidden shadow-2xl space-y-6 p-6 md:p-8 max-h-[90vh] overflow-y-auto relative cursor-default"
           >
             {/* Modal Header */}
             <div className="flex items-start justify-between border-b border-slate-800 pb-4">
@@ -2432,34 +2906,55 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                     );
                   })()}
                 </div>
-                <p className="text-xs text-slate-400 mt-1 flex items-center gap-4">
-                  <span>الهاتف: {maskText(selectedBorrower.phone)}</span>
+                <p className="text-xs text-slate-400 mt-1 flex items-center gap-3 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>الهاتف: {maskText(selectedBorrower.phone)}</span>
+                    <QuickContactButtons
+                      phone={selectedBorrower.phone}
+                      recipientName={selectedBorrower.name}
+                      isPrivacyMasked={isPrivacyMasked}
+                      onCopied={showToast}
+                    />
+                  </span>
                   <span>العنوان: {selectedBorrower.address}</span>
                   <span>الوظيفة: {selectedBorrower.jobTitle}</span>
                 </p>
               </div>
 
-              <button
-                onClick={() => setSelectedBorrowerId(null)}
-                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {canPrintDirectory && (
+                  <button
+                    type="button"
+                    onClick={() => handlePrintSingleBorrower(selectedBorrower)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-bold transition-all cursor-pointer"
+                    title="طباعة بطاقة ملف الزبون الرسمية (A4)"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>طباعة ملف الزبون (A4)</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectedBorrowerId(null)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Financial Summary */}
             <div className="grid grid-cols-3 gap-4 bg-slate-950/80 p-4 rounded-2xl border border-slate-800 text-xs">
               <div>
-                <span className="text-slate-400 block text-[10px] mb-0.5">إجمالي القروض الممنوحة:</span>
-                <span className="font-bold text-white text-sm">{maskMoney(selectedBorrower.totalFinancedIQD, `bor-det-fin-${selectedBorrower.id}`, `ممنوح: ${selectedBorrower.name}`)}</span>
+                <span className="text-slate-400 block text-[10px] mb-0.5 whitespace-nowrap">إجمالي الممنوحة:</span>
+                <span className="font-bold text-white text-sm whitespace-nowrap">{maskMoney(selectedBorrower.totalFinancedIQD, `bor-det-fin-${selectedBorrower.id}`, `ممنوح: ${selectedBorrower.name}`)}</span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px] mb-0.5">المبلغ المسدد فعلياً:</span>
-                <span className="font-bold text-emerald-400 text-sm">{maskMoney(selectedBorrower.totalRepaidIQD, `bor-det-rep-${selectedBorrower.id}`, `مسدد: ${selectedBorrower.name}`)}</span>
+                <span className="text-slate-400 block text-[10px] mb-0.5 whitespace-nowrap">المبلغ المسدد فعلياً:</span>
+                <span className="font-bold text-emerald-400 text-sm whitespace-nowrap">{maskMoney(selectedBorrower.totalRepaidIQD, `bor-det-rep-${selectedBorrower.id}`, `مسدد: ${selectedBorrower.name}`)}</span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px] mb-0.5">الذمة المتبقية بالسجل:</span>
-                <span className="font-bold text-purple-300 text-sm">{maskMoney(selectedBorrower.remainingDebtIQD, `bor-det-rem-${selectedBorrower.id}`, `متبقي: ${selectedBorrower.name}`)}</span>
+                <span className="text-slate-400 block text-[10px] mb-0.5 whitespace-nowrap">الذمة المتبقية بالسجل:</span>
+                <span className="font-bold text-purple-300 text-sm whitespace-nowrap">{maskMoney(selectedBorrower.remainingDebtIQD, `bor-det-rem-${selectedBorrower.id}`, `متبقي: ${selectedBorrower.name}`)}</span>
               </div>
             </div>
 
@@ -2554,22 +3049,22 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-3 gap-3">
                       <div>
                         <h5 className="font-bold text-purple-300 text-sm">{c.inventoryItemName}</h5>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-slate-400 mt-0.5 whitespace-nowrap">
                           العقد: <span className="font-mono text-white">#{getContractNumber(c)}</span> | فاتورة رقم: <span className="font-mono text-emerald-400 font-bold">{getInvoiceNumber(c)}</span> | المستثمر:{' '}
                           <span className="text-emerald-400 font-semibold">{c.investorName}</span>
                         </p>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 shrink-0">
                         <button
                           onClick={() => setSelectedContractForHub(c)}
-                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-blue-600 hover:from-emerald-500 hover:to-blue-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-900/20 transition-all active:scale-95"
+                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-blue-600 hover:from-emerald-500 hover:to-blue-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-900/20 transition-all active:scale-95 whitespace-nowrap"
                           title="فتح مركز المستندات الموحد: فاتورة البيع الرسمية، عقد التقسيط، وجدول الأقساط"
                         >
                           <FileText className="w-3.5 h-3.5" />
                           <span>المستندات الرسمية (3 في 1)</span>
                         </button>
 
-                        <div className="text-left">
+                        <div className="text-left shrink-0 whitespace-nowrap">
                           <span className="font-bold text-white text-sm">{maskMoney(c.monthlyInstallmentIQD, `bor-det-inst-${c.id}`, `قسط: #${getContractNumber(c)}`)}</span>
                           <span className="text-[10px] text-slate-400 block">/ شهرياً</span>
                         </div>
@@ -2578,55 +3073,57 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
 
                     {/* Schedules Table inside Modal */}
                     <div className="overflow-x-auto">
-                      <table className="w-full text-right text-xs">
+                      <table className="w-full text-right text-xs whitespace-nowrap">
                         <thead className="bg-slate-900 text-slate-400 font-bold border-b border-slate-800">
                           <tr>
-                            <th className="p-2.5">رقم القسط</th>
-                            <th className="p-2.5">استحقاق</th>
-                            <th className="p-2.5">المبلغ</th>
-                            <th className="p-2.5">حصة المستثمر</th>
-                            <th className="p-2.5">حصة الشركة</th>
-                            <th className="p-2.5">الحالة</th>
-                            <th className="p-2.5 text-center">الإجراء</th>
+                            <th className="p-3 whitespace-nowrap">رقم القسط</th>
+                            <th className="p-3 whitespace-nowrap">استحقاق</th>
+                            <th className="p-3 whitespace-nowrap">المبلغ</th>
+                            <th className="p-3 whitespace-nowrap">حصة المستثمر</th>
+                            <th className="p-3 whitespace-nowrap">حصة الشركة</th>
+                            <th className="p-3 whitespace-nowrap">الحالة</th>
+                            <th className="p-3 text-center whitespace-nowrap">الإجراء</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/40">
                           {c.schedules.map((s) => (
                             <tr key={s.id} className="hover:bg-slate-800/30">
-                              <td className="p-2.5 font-bold text-white">قسط #{s.installmentNumber}</td>
-                              <td className="p-2.5 font-mono text-slate-300">{s.dueDate}</td>
-                              <td className="p-2.5 font-bold text-white">{maskMoney(s.amountIQD, `bor-det-sch-amt-${s.id}`, `قسط: ${s.dueDate}`)}</td>
-                              <td className="p-2.5 text-emerald-400 font-bold">{maskMoney(s.investorProfitShareIQD, `bor-det-sch-inv-${s.id}`, `ربح المستثمر`)}</td>
-                              <td className="p-2.5 text-purple-400 font-bold">{maskMoney(s.companyProfitShareIQD, `bor-det-sch-cmp-${s.id}`, `ربح الشركة`)}</td>
-                              <td className="p-2.5">
+                              <td className="p-3 font-bold text-white whitespace-nowrap">قسط #{s.installmentNumber}</td>
+                              <td className="p-3 font-mono text-slate-300 whitespace-nowrap">{s.dueDate}</td>
+                              <td className="p-3 font-bold text-white whitespace-nowrap">{maskMoney(s.amountIQD, `bor-det-sch-amt-${s.id}`, `قسط: ${s.dueDate}`)}</td>
+                              <td className="p-3 text-emerald-400 font-bold whitespace-nowrap">{maskMoney(s.investorProfitShareIQD, `bor-det-sch-inv-${s.id}`, `ربح المستثمر`)}</td>
+                              <td className="p-3 text-purple-400 font-bold whitespace-nowrap">{maskMoney(s.companyProfitShareIQD, `bor-det-sch-cmp-${s.id}`, `ربح الشركة`)}</td>
+                              <td className="p-3 whitespace-nowrap">
                                 {s.status === 'PAID' ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-bold text-[10px] border border-emerald-500/20">
+                                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 font-bold text-[10px] border border-emerald-500/20 whitespace-nowrap inline-block">
                                     مسدد ({s.paidDate})
                                   </span>
                                 ) : (
-                                  <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-bold text-[10px] border border-amber-500/20">
+                                  <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 font-bold text-[10px] border border-amber-500/20 whitespace-nowrap inline-block">
                                     بانتظار السداد
                                   </span>
                                 )}
                               </td>
-                              <td className="p-2.5 text-center">
+                              <td className="p-3 text-center whitespace-nowrap">
                                 {s.status === 'PAID' ? (
-                                  <span className="text-slate-500 font-bold text-[10px]">مكتمل</span>
-                                ) : (
+                                  <span className="text-slate-500 font-bold text-[10px] whitespace-nowrap">مكتمل</span>
+                                ) : hasPermission('INSTALLMENTS_PAY') ? (
                                 <button
                                   onClick={() => handlePay(c.id, s.id)}
                                   disabled={payingScheduleId === s.id}
-                                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-[11px] shadow transition-all flex items-center gap-1.5 mx-auto"
+                                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs shadow transition-all flex items-center gap-1.5 mx-auto cursor-pointer whitespace-nowrap"
                                 >
                                   {payingScheduleId === s.id ? (
                                     <>
                                       <Loader2 className="w-3 h-3 animate-spin text-white" />
-                                      <span>جاري السداد...</span>
+                                      <span className="whitespace-nowrap">جاري السداد...</span>
                                     </>
                                   ) : (
-                                    <span>تسديد القسط</span>
+                                    <span className="whitespace-nowrap">تسديد القسط</span>
                                   )}
                                 </button>
+                                ) : (
+                                  <span className="text-slate-500 text-[10px] whitespace-nowrap">غير مسدد</span>
                                 )}
                               </td>
                             </tr>

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { systemSettings } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -32,27 +33,30 @@ export async function GET(req: Request) {
       }
     }
 
+    const resolvedCompanyProfile = normalizeCompanyReportProfile({
+      companyName: settingsDict['company_name'],
+      companyAddress: settingsDict['company_address'],
+      companyPhone: settingsDict['company_phone'],
+      companyActivity: settingsDict['company_activity'],
+      managerName: settingsDict['manager_name'],
+    });
+
     return NextResponse.json({
       success: true,
       settings: {
         adminPasscode: settingsDict['admin_passcode'] || '2026',
+        resetPasscode: settingsDict['reset_passcode'] || settingsDict['admin_passcode'] || '2026',
         privacyPasscode: settingsDict['privacy_passcode'] || settingsDict['admin_passcode'] || '2026',
         privacyAutoHideSeconds: settingsDict['privacy_auto_hide_seconds'] !== undefined ? Number(settingsDict['privacy_auto_hide_seconds']) : 30,
-        companyName: settingsDict['company_name'] || 'شركة أمان للتقسيط والاستثمار المالي',
-        companyAddress: settingsDict['company_address'] || 'سامراء - حي الجامعة',
-        companyPhone: settingsDict['company_phone'] || '07700000000',
-        companyActivity: settingsDict['company_activity'] || 'تقسيط الأجهزة والمواد والمشاريع الاستثمارية',
-        managerName: settingsDict['manager_name'] || 'أحمد إياد',
+        companyName: resolvedCompanyProfile.companyName,
+        companyAddress: resolvedCompanyProfile.companyAddress,
+        companyPhone: resolvedCompanyProfile.companyPhone,
+        companyActivity: resolvedCompanyProfile.companyActivity,
+        managerName: resolvedCompanyProfile.managerName,
         defaultCity: settingsDict['default_city'] || 'سامراء',
         usdExchangeRatePer100: settingsDict['usd_exchange_rate_per_100'] ? Number(settingsDict['usd_exchange_rate_per_100']) : 153000,
         usdExchangeRateUpdatedAt: settingsDict['usd_exchange_rate_updated_at'] || '',
-        companyProfile: {
-          companyName: settingsDict['company_name'] || 'شركة أمان للتقسيط والاستثمار المالي',
-          companyAddress: settingsDict['company_address'] || 'سامراء - حي الجامعة',
-          companyPhone: settingsDict['company_phone'] || '07700000000',
-          companyActivity: settingsDict['company_activity'] || 'تقسيط الأجهزة والمواد والمشاريع الاستثمارية',
-          managerName: settingsDict['manager_name'] || 'أحمد إياد',
-        },
+        companyProfile: resolvedCompanyProfile,
         ...settingsDict
       }
     });
@@ -62,7 +66,7 @@ export async function GET(req: Request) {
       {
         success: false,
         message: 'تعذر جلب إعدادات النظام من قاعدة البيانات',
-        settings: { adminPasscode: '2026', privacyPasscode: '2026', privacyAutoHideSeconds: 30 }
+        settings: { adminPasscode: '2026', resetPasscode: '2026', privacyPasscode: '2026', privacyAutoHideSeconds: 30 }
       },
       { status: 500 }
     );
@@ -72,36 +76,45 @@ export async function GET(req: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { key, value, adminPasscode, privacyPasscode, autoHideSeconds, updatedBy = 'مدير النظام' } = body;
+    const { key, value, adminPasscode, resetPasscode, privacyPasscode, autoHideSeconds, updatedBy = 'مدير النظام' } = body;
 
     // Handle company profile update for reports and branding
     if (body.companyProfile && typeof body.companyProfile === 'object') {
-      const { companyName, companyAddress, companyPhone, companyActivity, managerName } = body.companyProfile;
+      const rawCompanyName = String(body.companyProfile.companyName ?? '').trim();
+      if (!rawCompanyName) {
+        return NextResponse.json(
+          { success: false, message: 'يرجى كتابة اسم الشركة الرسمي' },
+          { status: 400 }
+        );
+      }
+
+      const normalizedProfile = normalizeCompanyReportProfile(body.companyProfile);
+      const safeUpdatedBy = String(updatedBy || 'مدير النظام').trim().slice(0, 120) || 'مدير النظام';
       const now = new Date();
       const updates = [
         {
           key: 'company_name',
-          value: String(companyName || '').trim() || 'شركة أمان للتقسيط والاستثمار المالي',
+          value: normalizedProfile.companyName,
           desc: 'اسم الشركة الرسمي في المطبوعات والتقارير'
         },
         {
           key: 'company_address',
-          value: String(companyAddress || '').trim() || 'سامراء - حي الجامعة',
+          value: normalizedProfile.companyAddress,
           desc: 'عنوان الشركة المعتمد في التقارير'
         },
         {
           key: 'company_phone',
-          value: String(companyPhone || '').trim() || '07700000000',
+          value: normalizedProfile.companyPhone,
           desc: 'الهاتف المعتمد للإدارة في التقارير'
         },
         {
           key: 'company_activity',
-          value: String(companyActivity || '').trim() || 'تقسيط الأجهزة والمواد والمشاريع الاستثمارية',
+          value: normalizedProfile.companyActivity ?? '',
           desc: 'نشاط الشركة ومجال عملها'
         },
         {
           key: 'manager_name',
-          value: String(managerName || '').trim() || 'أحمد إياد',
+          value: normalizedProfile.managerName ?? '',
           desc: 'اسم المدير التنفيذي للمصادقة على التقارير'
         },
       ];
@@ -112,23 +125,17 @@ export async function POST(request: Request) {
           value: item.value,
           description: item.desc,
           updatedAt: now,
-          updatedBy: String(updatedBy)
+          updatedBy: safeUpdatedBy
         }).onConflictDoUpdate({
           target: systemSettings.key,
-          set: { value: item.value, updatedAt: now, updatedBy: String(updatedBy) }
+          set: { value: item.value, updatedAt: now, updatedBy: safeUpdatedBy }
         });
       }
 
       return NextResponse.json({
         success: true,
         message: 'تم حفظ وتحديث بيانات وهوية الشركة في قاعدة البيانات بنجاح',
-        companyProfile: {
-          companyName: updates[0].value,
-          companyAddress: updates[1].value,
-          companyPhone: updates[2].value,
-          companyActivity: updates[3].value,
-          managerName: updates[4].value,
-        }
+        companyProfile: normalizedProfile
       });
     }
 
@@ -233,8 +240,8 @@ export async function POST(request: Request) {
       });
     }
 
-    const targetKey = key || 'admin_passcode';
-    const targetValue = value !== undefined ? String(value) : (adminPasscode ? String(adminPasscode) : '');
+    const targetKey = key || (resetPasscode ? 'reset_passcode' : 'admin_passcode');
+    const targetValue = value !== undefined ? String(value) : (resetPasscode ? String(resetPasscode) : (adminPasscode ? String(adminPasscode) : ''));
 
     if (!targetValue || targetValue.trim().length < 4) {
       return NextResponse.json(
@@ -251,7 +258,9 @@ export async function POST(request: Request) {
       .values({
         key: targetKey,
         value: cleanValue,
-        description: targetKey === 'admin_passcode' ? 'رمز أمان الإدارة العامة لعمليات الحذف وتفريغ سلة المهملات' : 'إعدادات النظام',
+        description: targetKey === 'reset_passcode'
+          ? 'كلمة مرور تأكيد تصفير وتهيئة قاعدة البيانات المركزية'
+          : (targetKey === 'admin_passcode' ? 'رمز أمان الإدارة العامة لعمليات الحذف وتفريغ سلة المهملات' : 'إعدادات النظام'),
         updatedAt: new Date(),
         updatedBy: String(updatedBy)
       })
@@ -266,9 +275,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: 'تم حفظ وتحديث رمز المرور السري بنجاح في قاعدة البيانات',
+      message: targetKey === 'reset_passcode'
+        ? 'تم حفظ وتحديث كلمة مرور تصفير البيانات بنجاح في قاعدة البيانات'
+        : 'تم حفظ وتحديث رمز المرور السري بنجاح في قاعدة البيانات',
       key: targetKey,
-      value: cleanValue
+      value: cleanValue,
+      resetPasscode: targetKey === 'reset_passcode' ? cleanValue : undefined
     });
   } catch (error: any) {
     console.error('Error updating settings in database:', error);

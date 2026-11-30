@@ -37,9 +37,11 @@ import { formatNumber } from '@/utils/formatters';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface EmployeesViewProps {
   store: SimulationStore;
+  hasPermission?: (permission: string) => boolean;
   onAddEmployee?: (data: {
     name: string;
     role: 'مدير النظام' | 'محاسب مالي' | 'مسؤول مخزن' | 'متابعة أقساط' | 'استعلام ميداني';
@@ -79,6 +81,7 @@ type StatusType = 'نشط' | 'إجازة' | 'معطل' | 'بانتظار الم�
 
 export const EmployeesView: React.FC<EmployeesViewProps> = ({
   store,
+  hasPermission: propHasPermission,
   onAddEmployee,
   onEditEmployee,
   onUpdatePermissions,
@@ -86,6 +89,8 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   onApproveEmployee,
   onRejectEmployee
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   // State Controls
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
@@ -189,6 +194,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
   // Open Add Modal
   const handleOpenAddModal = () => {
+    if (!hasPermission('EMPLOYEES_MANAGE')) {
+      alert('عذراً، ليس لديك صلاحية إضافة موظف جديد');
+      return;
+    }
     setFormData({
       name: '',
       role: 'محاسب مالي',
@@ -211,6 +220,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
   // Open Edit Modal
   const handleOpenEditModal = (emp: Employee) => {
+    if (!hasPermission('EMPLOYEES_MANAGE')) {
+      alert('عذراً، ليس لديك صلاحية تعديل بيانات الموظف');
+      return;
+    }
     setEditingEmployee(emp);
     setFormData({
       name: emp.name,
@@ -258,6 +271,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
   // Open Permissions Modal
   const handleOpenPermissionsModal = (emp: Employee) => {
+    if (!hasPermission('PERMISSIONS_ASSIGN')) {
+      alert('عذراً، ليس لديك صلاحية تعديل وتعيين الصلاحيات');
+      return;
+    }
     setPermissionsTargetEmp(emp);
     setSelectedPermissions(emp.permissions || []);
     setPermSearchQuery('');
@@ -444,13 +461,15 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
         <div className="flex items-center gap-2.5">
           <PrivacyToggleButton />
-          <button
-            onClick={handleOpenAddModal}
-            className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-all shadow-lg shadow-indigo-600/30 active:scale-95 shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة موظف جديد</span>
-          </button>
+          {hasPermission('EMPLOYEES_MANAGE') && (
+            <button
+              onClick={handleOpenAddModal}
+              className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-all shadow-lg shadow-indigo-600/30 active:scale-95 shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة موظف جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -748,30 +767,36 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
                   {/* Card Action Controls */}
                   <div className="pt-4 border-t border-slate-800 flex items-center gap-2">
-                    <button
-                      onClick={() => handleOpenPermissionsModal(emp)}
-                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-semibold text-xs border border-purple-500/30 transition-all active:scale-95"
-                      title="إدارة وتعيين صلاحيات الوصول"
-                    >
-                      <Key className="w-3.5 h-3.5" />
-                      <span>الصلاحيات</span>
-                    </button>
+                    {hasPermission('PERMISSIONS_ASSIGN') && (
+                      <button
+                        onClick={() => handleOpenPermissionsModal(emp)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-semibold text-xs border border-purple-500/30 transition-all active:scale-95 cursor-pointer"
+                        title="إدارة وتعيين صلاحيات الوصول"
+                      >
+                        <Key className="w-3.5 h-3.5" />
+                        <span>الصلاحيات</span>
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => handleOpenEditModal(emp)}
-                      className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-all"
-                      title="تعديل البيانات"
-                    >
-                      <Edit className="w-4 h-4" />
-                    </button>
+                    {hasPermission('EMPLOYEES_MANAGE') && (
+                      <button
+                        onClick={() => handleOpenEditModal(emp)}
+                        className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-all cursor-pointer"
+                        title="تعديل البيانات"
+                      >
+                        <Edit className="w-4 h-4" />
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => setDeletingEmpId(emp.id)}
-                      className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition-all"
-                      title="حذف الموظف"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {hasPermission('EMPLOYEES_MANAGE') && (
+                      <button
+                        onClick={() => setDeletingEmpId(emp.id)}
+                        className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition-all cursor-pointer"
+                        title="حذف الموظف"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -857,29 +882,35 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
 
                       <td className="p-4">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => handleOpenPermissionsModal(emp)}
-                            className="px-2.5 py-1.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-semibold border border-purple-500/30 transition-all"
-                            title="إدارة الصلاحيات"
-                          >
-                            <Key className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('PERMISSIONS_ASSIGN') && (
+                            <button
+                              onClick={() => handleOpenPermissionsModal(emp)}
+                              className="px-2.5 py-1.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-semibold border border-purple-500/30 transition-all cursor-pointer"
+                              title="إدارة الصلاحيات"
+                            >
+                              <Key className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => handleOpenEditModal(emp)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700"
-                            title="تعديل البيانات"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('EMPLOYEES_MANAGE') && (
+                            <button
+                              onClick={() => handleOpenEditModal(emp)}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 cursor-pointer"
+                              title="تعديل البيانات"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => setDeletingEmpId(emp.id)}
-                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"
-                            title="حذف الموظف"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('EMPLOYEES_MANAGE') && (
+                            <button
+                              onClick={() => setDeletingEmpId(emp.id)}
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 cursor-pointer"
+                              title="حذف الموظف"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

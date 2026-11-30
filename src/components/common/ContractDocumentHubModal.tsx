@@ -19,12 +19,11 @@ import {
   ChevronLeft,
   Check,
   Receipt,
-  Scissors,
   Eye,
   Sparkles
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
-import { DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { resolveCompanyReportProfile } from '@/utils/printReportHeader';
 import { InstallmentContract, InstallmentScheduleItem } from '@/types/finance';
 import { formatNumber, formatDate } from '@/utils/formatters';
 
@@ -250,7 +249,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
   onPaySchedule,
   initialTab = 'INVOICE'
 }) => {
-  const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
+  const profile = resolveCompanyReportProfile(store.companyProfile);
   const [activeDocTab, setActiveDocTab] = useState<'INVOICE' | 'CONTRACT' | 'SCHEDULE'>(initialTab);
   const [invoiceScreenMode, setInvoiceScreenMode] = useState<'DUAL_A5' | 'SINGLE_A5'>('DUAL_A5');
   const [notification, setNotification] = useState<string | null>(null);
@@ -318,11 +317,11 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="utf-8" />
-        <title>${activeDocTab === 'INVOICE' ? 'فاتورة بيع رسمية' : activeDocTab === 'CONTRACT' ? 'عقد تقسيط رسمي' : 'جدول الأقساط'}</title>
+        <title>${activeDocTab === 'INVOICE' ? 'فاتورة بيع رسمية' : activeDocTab === 'CONTRACT' ? 'عقد بيع - امان للتجارة والبيع بالتقسيط' : 'جدول الأقساط'}</title>
         <style>
           @page {
             size: A4 ${orientation};
-            margin: 4mm 6mm;
+            margin: 5mm 7mm;
           }
           *, *::before, *::after {
             box-sizing: border-box;
@@ -338,8 +337,13 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
             padding: 0;
             width: 100%;
             height: auto;
+            font-size: 10px;
+            line-height: 1.35;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
+          }
+          h1, h2, h3, h4, p {
+            margin: 0;
           }
           table {
             border-collapse: collapse;
@@ -348,24 +352,136 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           th, td {
             border: 1px solid #000;
           }
-          .a5-voucher-box {
-            border: 1px solid #000;
-            border-radius: 6px;
-            padding: 7px 9px;
-            margin-bottom: 3px;
+          .print-a4-dual-a5-sheet {
+            width: 100%;
+            max-width: 196mm;
+            margin: 0 auto;
+          }
+          .contract-a4-sheet {
+            width: 100%;
+            max-width: 195mm;
+            min-height: 270mm;
+            margin: 0 auto;
+            border: 2px solid #000;
+            border-radius: 8px;
+            padding: 20px 24px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            box-sizing: border-box;
             background: #ffffff;
             page-break-inside: avoid;
             break-inside: avoid;
           }
-          .scissors-cut-divider {
-            padding: 3px 0;
-            text-align: center;
-            font-size: 8.5px;
-            font-weight: bold;
-            border-top: 1px dashed #555;
-            border-bottom: 1px dashed #555;
-            margin: 3px 0;
+          .contract-clauses {
+            font-size: 11.5px;
+            line-height: 1.65;
+            text-align: justify;
+          }
+          .contract-clauses p {
+            margin-bottom: 7px;
+          }
+          .a5-voucher-box {
+            border: 1.5px solid #000;
+            border-radius: 7px;
+            padding: 9px 11px;
             background: #ffffff;
+            font-size: 10px;
+            line-height: 1.35;
+            page-break-inside: avoid;
+            break-inside: avoid;
+          }
+          .invoice-header {
+            display: grid;
+            grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.85fr);
+            align-items: center;
+            gap: 10px;
+            border-bottom: 1.5px solid #000;
+            padding-bottom: 6px;
+          }
+          .invoice-header-right {
+            text-align: right;
+          }
+          .invoice-company-name {
+            font-size: 12.5px;
+            font-weight: 900;
+            color: #000;
+            line-height: 1.25;
+          }
+          .invoice-company-meta {
+            font-size: 8.5px;
+            color: #374151;
+            font-weight: 600;
+            margin-top: 2px;
+            line-height: 1.3;
+          }
+          .invoice-header-center {
+            text-align: center;
+          }
+          .invoice-badge-box {
+            display: inline-block;
+            border: 1px solid #000;
+            border-radius: 5px;
+            padding: 3px 10px;
+            background: #ffffff;
+          }
+          .invoice-badge-title {
+            display: block;
+            font-size: 10px;
+            font-weight: 900;
+            color: #000;
+          }
+          .invoice-badge-sub {
+            display: block;
+            font-size: 8.5px;
+            font-weight: 700;
+            color: #374151;
+            margin-top: 1px;
+          }
+          .invoice-header-left {
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 2px;
+          }
+          .invoice-number-line {
+            font-size: 11px;
+            font-weight: 900;
+            color: #000;
+            white-space: nowrap;
+          }
+          .invoice-date-line {
+            font-size: 9px;
+            font-weight: 700;
+            color: #374151;
+            white-space: nowrap;
+          }
+          .invoice-signatures {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 24px;
+            padding-top: 8px;
+            border-top: 1px solid #000;
+            text-align: center;
+            font-size: 9.5px;
+            font-weight: 800;
+          }
+          .invoice-sig-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+          }
+          .invoice-sig-line {
+            width: 68%;
+            height: 22px;
+            border-bottom: 1px dashed #4b5563;
+            margin-top: 4px;
+          }
+          .invoice-cut-divider {
+            border-top: 1px dashed #9ca3af;
+            margin: 10px 0;
+            height: 0;
           }
           .flex { display: flex; }
           .flex-col { flex-direction: column; }
@@ -388,16 +504,16 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           .space-y-0\\.5 > * + * { margin-top: 2px; }
           .space-y-1 > * + * { margin-top: 4px; }
           .space-y-1\\.5 > * + * { margin-top: 6px; }
-          .space-y-2 > * + * { margin-top: 8px; }
-          .space-y-3 > * + * { margin-top: 12px; }
-          .space-y-4 > * + * { margin-top: 16px; }
-          .space-y-8 > * + * { margin-top: 32px; }
+          .space-y-2 > * + * { margin-top: 7px; }
+          .space-y-3 > * + * { margin-top: 10px; }
+          .space-y-4 > * + * { margin-top: 14px; }
+          .space-y-8 > * + * { margin-top: 28px; }
           .p-1 { padding: 4px; }
           .p-1\\.5 { padding: 6px; }
           .p-2 { padding: 8px; }
           .p-2\\.5 { padding: 10px; }
-          .p-3 { padding: 12px; }
-          .p-6 { padding: 24px; }
+          .p-3 { padding: 10px; }
+          .p-6 { padding: 20px; }
           .px-1 { padding-left: 4px; padding-right: 4px; }
           .px-1\\.5 { padding-left: 6px; padding-right: 6px; }
           .px-2 { padding-left: 8px; padding-right: 8px; }
@@ -407,13 +523,29 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           .py-0\\.5 { padding-top: 2px; padding-bottom: 2px; }
           .py-1 { padding-top: 4px; padding-bottom: 4px; }
           .py-1\\.5 { padding-top: 6px; padding-bottom: 6px; }
+          .pt-0\\.5 { padding-top: 2px; }
+          .pt-1\\.5 { padding-top: 6px; }
+          .pt-2 { padding-top: 8px; }
+          .pt-4 { padding-top: 16px; }
+          .pb-0\\.5 { padding-bottom: 2px; }
+          .pb-1\\.5 { padding-bottom: 6px; }
+          .pb-2 { padding-bottom: 8px; }
+          .pb-3 { padding-bottom: 12px; }
+          .pr-2 { padding-right: 8px; }
+          .mt-0\\.5 { margin-top: 2px; }
+          .mb-1 { margin-bottom: 4px; }
+          .mx-auto { margin-left: auto; margin-right: auto; }
           .border { border: 1px solid #000; }
           .border-2 { border: 2px solid #000; }
           .border-b { border-bottom: 1px solid #000; }
           .border-b-2 { border-bottom: 2px solid #000; }
           .border-t { border-top: 1px solid #000; }
           .border-t-2 { border-top: 2px solid #000; }
-          .border-r { border-right: 1px solid #ccc; }
+          .border-r { border-right: 1px solid #d1d5db; }
+          .border-gray-200 { border-color: #e5e7eb; }
+          .border-gray-300 { border-color: #d1d5db; }
+          .border-gray-400 { border-color: #9ca3af; }
+          .border-gray-500 { border-color: #6b7280; }
           .border-dashed { border-style: dashed; }
           .border-black { border-color: #000; }
           .rounded { border-radius: 4px; }
@@ -423,11 +555,33 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           .text-left { text-align: left; }
           .text-center { text-align: center; }
           .text-justify { text-align: justify; }
+          .text-\\[8px\\] { font-size: 8px; }
+          .text-\\[8\\.5px\\] { font-size: 8.5px; }
+          .text-\\[9px\\] { font-size: 9px; }
+          .text-\\[9\\.5px\\] { font-size: 9.5px; }
+          .text-\\[10px\\] { font-size: 10px; }
+          .text-\\[10\\.5px\\] { font-size: 10.5px; }
+          .text-\\[11px\\] { font-size: 11px; }
+          .text-\\[11\\.5px\\] { font-size: 11.5px; }
+          .text-xs { font-size: 11px; }
+          .text-sm { font-size: 12.5px; }
+          .text-lg { font-size: 15px; }
+          .text-xl { font-size: 17px; }
+          .leading-none { line-height: 1.1; }
+          .leading-tight { line-height: 1.3; }
+          .leading-relaxed { line-height: 1.5; }
+          .whitespace-nowrap { white-space: nowrap; }
+          .block { display: block; }
           .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-          .font-bold { font-weight: bold; }
+          .font-medium { font-weight: 500; }
           .font-semibold { font-weight: 600; }
+          .font-bold { font-weight: 700; }
           .font-extrabold { font-weight: 800; }
           .font-black { font-weight: 900; }
+          .text-black { color: #000000; }
+          .text-gray-600 { color: #4b5563; }
+          .text-gray-700 { color: #374151; }
+          .text-gray-800 { color: #1f2937; }
           .bg-black { background-color: #000000 !important; color: #ffffff !important; }
           .text-white { color: #ffffff !important; }
           .bg-white { background-color: #ffffff !important; }
@@ -531,31 +685,46 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
       <head>
         <meta http-equiv="content-type" content="text/plain; charset=UTF-8"/>
         <style>
-          body { font-family: Tahoma, Arial, sans-serif; direction: rtl; }
+          body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; }
           table { border-collapse: collapse; width: 100%; text-align: right; }
-          th, td { border: 1px solid #000; padding: 8px; font-size: 12px; }
-          th { background-color: #2b3a4a; color: #fff; font-weight: bold; }
+          th, td { border: 1px solid #000; padding: 6px 10px; font-size: 11px; }
+          th { background-color: #f3f4f6; color: #000; font-weight: bold; width: 25%; }
         </style>
       </head>
       <body>
-        <h2>عقد بيع بالتقسيط المباشر وكفالة تضامنية</h2>
-        <h3>رقم العقد: ${getContractNumber(c)} - تاريخ العقد: ${c.startDate}</h3>
+        <div style="text-align: center; margin-bottom: 12px;">
+          <p style="font-size: 12px; margin: 0;">بسم الله الرحمن الرحيم</p>
+          <h2 style="margin: 4px 0;">((امان للتجارة والبيع بالتقسيط))</h2>
+          <h3 style="margin: 4px 0;">عقد بيع</h3>
+          <p style="margin: 2px 0; font-weight: bold;">رقم العقد: ${getContractNumber(c)} - تاريخ العقد: ${c.startDate}</p>
+        </div>
         <table>
-          <tr><th>الطرف الأول (البائع/الممول)</th><td>${profile.companyName} / المستثمر: ${c.investorName}</td></tr>
-          <tr><th>الطرف الثاني (المشتري/الزبون)</th><td>${c.borrowerName} - هاتف: ${borrower?.phone || ''} - عنوان: ${borrower?.address || ''} - هوية: ${borrower?.nationalId || ''}</td></tr>
-          <tr><th>الطرف الثالث (الكفيل الضامن)</th><td>${guarantorName} - هاتف: ${guarantor?.phone || ''} - دائرة: ${guarantor?.department || ''} - كتاب كفالة: ${guarantor?.letterNumber || ''}</td></tr>
+          <tr><th>الطرف الأول</th><td>مكتب امان للتجارة والبيع بالتقسيط - رقم الاجازة (          )</td></tr>
+          <tr><th>الطرف الثاني (المشتري)</th><td>${c.borrowerName} - المعرف بالهوية: ${borrower?.nationalId || 'مرفقة'}</td></tr>
+          <tr><th>الكفيل الضامن</th><td>${guarantorName} - المعرف بالهوية: ${guarantor?.nationalId || 'مرفقة'}</td></tr>
+          <tr><th>المبلغ الإجمالي</th><td>${formatNumber(c.totalSalePriceIQD)} دينار عراقي</td></tr>
+          <tr><th>مدة السداد</th><td>${c.monthsCount} شهراً</td></tr>
         </table>
         <br/>
-        <table>
-          <tr><th>المادة المبيعة</th><td>بضاعة ${c.inventoryItemName}</td><th>سعر البيع الإجمالي</th><td>${formatNumber(c.totalSalePriceIQD)} د.ع</td></tr>
-          <tr><th>الدفعة النقدية المقدمة</th><td>${formatNumber(c.downPaymentIQD)} د.ع</td><th>المبلغ المؤجل بالذمة</th><td>${formatNumber(c.financedAmountIQD)} د.ع</td></tr>
-          <tr><th>عدد الأشهر</th><td>${c.monthsCount} شهر</td><th>القسط الشهري</th><td>${formatNumber(c.monthlyInstallmentIQD)} د.ع / شهرياً</td></tr>
-        </table>
+        <h4>بنود العقد:</h4>
+        <ol style="line-height: 1.6; font-size: 11px;">
+          <li>باع الطرف الأول للطرف الثاني السلعة التي تم الاتفاق عليها والمبينة في القائمة المرفقة طيا بثمن اجمالي قدره (${formatNumber(c.totalSalePriceIQD)}) دينار عراقي.</li>
+          <li>تم اعتبار المبلغ الاجمالي في البند (1) دين على الطرف الثاني يلتزم بتسديده خلال مدة (${c.monthsCount}) شهرا على ان تسدد اقساطها في الموعد المحدد كل شهر دون تأخير وفقا لتاريخ هذا العقد.</li>
+          <li>اقر الطرف الثاني أنه قد عاين البضاعة المبينة في القائمة المذكورة أعلاه معاينة تامة مانعة للجهالة الفاحشة واستلمها ورضي بها دون أدنى مسؤولية على الطرف الاول.</li>
+          <li>يعتبر الكفيل (الكفيل الضامن) ضامنا للطرف الثاني ومتضامنا معه في الالتزام بالعقد وتسديد كامل مبلغ الدين وفقا لشروط واحكام هذا العقد.</li>
+          <li>يقدم الطرف الثاني ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي أو منشآت أو عقارات او كمبيالة او بطاقة وظيفية او بطاقة دفع الكتروني حيث ما يثبت أنه يستطيع سداد قيمة البضاعة التي اشتراها حيث تعتبر ضمان حتى تسديد اخر قسط من المبلغ الكلي المطلوب.</li>
+          <li>يحق للطرف الاول اللجوء إلى الكفيل وحسب الضمانات المقدمة منه لاقتضاء قيمة البضاعة في حال تعسر الطرف الثاني عن السداد وبعكسه يحق له اللجوء للقضاء لاقتضاء قيمتها.</li>
+          <li>الطرف الأول غير مسؤول عن أي ضرر يصيب البضاعة بعد تسليمها للطرف الثاني مادام أنه قد سلمها له حسب المتفق عليه وحسب ما أرادها الطرف الثاني.</li>
+          <li>يتنازل الطرف الاول عن أي ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي أو منشآت أو عقارات او كمبيالة او بطاقة وظيفية او بطاقة دفع الكتروني للطرف الثاني، فور استكمال تسديد المبلغ الكلي.</li>
+          <li>أي مصروفات ورسوم وأتعاب المحامي في حال اقام الطرف الاول دعوة قضائية على الطرف الثاني عند النكول في هذا العقد او عدم سداد الاقساط المترتبة على هذا العقد يكون الطرف الثاني ملزم بدفعها عند اثبات احقية الطرف الاول امام المحكمة.</li>
+          <li>يحرر عقد البيع هذا من ثلاث نسخ بيد كل طرف نسخة للعمل بها وقت اللزوم.</li>
+        </ol>
+        <p style="text-align: center; font-size: 10px; margin-top: 16px;">صلاح الدين - سامراء – الضباط / موبايل (          ) - (          )</p>
       </body>
       </html>
     `;
-    downloadFile(htmlTable, `عقد_تقسيط_${getContractNumber(c)}_${c.borrowerName}.xlsx`, 'application/vnd.ms-excel;charset=utf-8');
-    showNotification('تم تصدير عقد التقسيط بصيغة Excel بنجاح');
+    downloadFile(htmlTable, `عقد_بيع_${getContractNumber(c)}_${c.borrowerName}.xlsx`, 'application/vnd.ms-excel;charset=utf-8');
+    showNotification('تم تصدير عقد البيع بصيغة Excel بنجاح');
   };
 
   // Export Schedule to XLSX
@@ -639,41 +808,49 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
     document.body.removeChild(link);
   };
 
-  // Render a Single A5 Sales Invoice Voucher (Compact, Pure Black & White)
-  const renderA5InvoiceVoucher = (
-    copyType: 'CUSTOMER' | 'COMPANY',
-    badgeText: string,
-    copyNote: string
-  ) => {
+  // Format customer address cleanly without duplicating city or leaving a dangling dash
+  const formattedBorrowerAddress = (() => {
+    const city = (borrower?.city || 'سامراء').trim();
+    const rawAddr = (borrower?.address || '').replace(/\s*-\s*$/, '').trim();
+    if (!rawAddr) return city;
+    if (rawAddr.startsWith(city)) return rawAddr;
+    return `${city} - ${rawAddr}`;
+  })();
+
+  // Render a Single A5 Sales Invoice Voucher (Unified Screen Preview & Print PDF)
+  const renderA5InvoiceVoucher = (badgeText: string) => {
+    const companyMetaParts = [
+      profile.companyAddress,
+      profile.companyPhone ? `هاتف: ${profile.companyPhone}` : ''
+    ].filter(Boolean);
+
     return (
       <div className="a5-voucher-box border border-black rounded-lg p-3 space-y-2 text-[10px] leading-tight text-black bg-white shadow-none">
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-black pb-1.5">
-          <div className="text-right space-y-0.5">
-            <h2 className="text-sm font-black text-black tracking-tight leading-none">{profile.companyName}</h2>
-            <p className="text-[9px] text-gray-800 font-bold">{profile.companyActivity}</p>
-            <p className="text-[8.5px] text-gray-700">{profile.companyAddress}</p>
-            {profile.companyPhone && (
-              <p className="text-[8.5px] text-black font-mono font-bold">{profile.companyPhone}</p>
+        {/* Unified 3-Column Header (Right: Company | Center: Invoice Type | Left: Number & Date) */}
+        <div className="invoice-header grid grid-cols-3 items-center gap-2 border-b border-black pb-1.5">
+          <div className="invoice-header-right text-right space-y-0.5">
+            <h2 className="invoice-company-name text-[12.5px] font-black text-black leading-tight">{profile.companyName}</h2>
+            {profile.companyActivity && (
+              <p className="invoice-company-meta text-[8.5px] text-gray-800 font-semibold">{profile.companyActivity}</p>
+            )}
+            {companyMetaParts.length > 0 && (
+              <p className="invoice-company-meta text-[8.5px] text-gray-700 font-semibold">{companyMetaParts.join(' | ')}</p>
             )}
           </div>
 
-          <div className="text-center flex flex-col items-center justify-center">
-            <div className="border border-black px-3 py-1 rounded bg-white shadow-none">
-              <span className="text-[10px] font-black text-black block">{badgeText}</span>
-              <span className="text-[8.5px] text-gray-700 font-bold block">فاتورة بيع بالتقسيط</span>
+          <div className="invoice-header-center text-center">
+            <div className="invoice-badge-box inline-block border border-black px-3 py-1 rounded bg-white">
+              <span className="invoice-badge-title text-[10px] font-black text-black block">{badgeText}</span>
+              <span className="invoice-badge-sub text-[8.5px] text-gray-700 font-bold block">فاتورة بيع بالتقسيط</span>
             </div>
           </div>
 
-          <div className="text-left flex flex-col items-end space-y-0.5">
-            <div className="flex items-center gap-1.5">
-              <div className="w-7 h-7 bg-black text-white font-black rounded flex items-center justify-center text-sm">
-                أ
-              </div>
-              <div className="text-right">
-                <h1 className="text-[11px] font-black text-black leading-none font-sans">فاتورة رقم: <span className="font-mono font-black">{invoiceNo}</span></h1>
-                <p className="text-[8.5px] font-bold text-gray-700 mt-0.5">التاريخ: <span className="font-mono">{c.startDate}</span></p>
-              </div>
+          <div className="invoice-header-left text-left flex flex-col items-end space-y-0.5">
+            <div className="invoice-number-line text-[11px] font-black text-black whitespace-nowrap">
+              فاتورة رقم: <span className="font-mono font-black">{invoiceNo}</span>
+            </div>
+            <div className="invoice-date-line text-[9px] font-bold text-gray-700 whitespace-nowrap">
+              التاريخ: <span className="font-mono">{c.startDate}</span>
             </div>
           </div>
         </div>
@@ -682,7 +859,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
         <div className="border border-black rounded p-1.5 grid grid-cols-2 gap-2 text-[9px] bg-white">
           <div className="space-y-0.5 text-right">
             <p><span className="font-bold text-gray-700">اسم العميل :</span> <strong className="font-black text-black text-[10px]">{c.borrowerName}</strong></p>
-            <p><span className="font-bold text-gray-700">العنوان :</span> <span className="font-semibold text-black">{borrower?.city || 'سامراء'} - {borrower?.address || ''}</span></p>
+            <p><span className="font-bold text-gray-700">العنوان :</span> <span className="font-semibold text-black">{formattedBorrowerAddress}</span></p>
             <p><span className="font-bold text-gray-700">الهاتف :</span> <span className="font-mono font-bold text-black">{borrower?.phone || ''}</span></p>
           </div>
           <div className="space-y-0.5 text-right border-r border-gray-300 pr-2">
@@ -695,12 +872,12 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
         <table className="w-full text-center border-collapse border border-black text-[9px]">
           <thead>
             <tr className="bg-gray-100 border-b border-black font-black text-black">
-              <th className="border border-black py-1 px-1 w-6">ت</th>
+              <th className="border border-black py-1 px-1 w-6 whitespace-nowrap">ت</th>
               <th className="border border-black py-1 px-2 text-right">اسم المادة</th>
-              <th className="border border-black py-1 px-1 w-10">العدد</th>
-              <th className="border border-black py-1 px-1.5 w-12">الوحدة</th>
-              <th className="border border-black py-1 px-2 w-24">سعر الوحدة</th>
-              <th className="border border-black py-1 px-2 w-24">الاجمالي</th>
+              <th className="border border-black py-1 px-1 w-10 whitespace-nowrap">العدد</th>
+              <th className="border border-black py-1 px-1.5 w-12 whitespace-nowrap">الوحدة</th>
+              <th className="border border-black py-1 px-2 w-24 whitespace-nowrap">سعر الوحدة</th>
+              <th className="border border-black py-1 px-2 w-24 whitespace-nowrap">الاجمالي</th>
             </tr>
           </thead>
           <tbody>
@@ -709,8 +886,8 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
               <td className="border border-black py-1 px-2 text-right font-extrabold pr-2">{invoiceItem.itemName}</td>
               <td className="border border-black py-1 px-1 font-mono">{invoiceItem.quantity}</td>
               <td className="border border-black py-1 px-1.5">{invoiceItem.unit}</td>
-              <td className="border border-black py-1 px-2 font-mono font-black">{formatNumber(invoiceItem.unitPriceIQD)}</td>
-              <td className="border border-black py-1 px-2 font-mono font-black">{formatNumber(invoiceItem.totalPriceIQD)}</td>
+              <td className="border border-black py-1 px-2 font-mono font-black whitespace-nowrap">{formatNumber(invoiceItem.unitPriceIQD)}</td>
+              <td className="border border-black py-1 px-2 font-mono font-black whitespace-nowrap">{formatNumber(invoiceItem.totalPriceIQD)}</td>
             </tr>
           </tbody>
         </table>
@@ -720,30 +897,30 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           <div className="border border-black rounded p-1.5 space-y-1 bg-white text-right">
             <div className="flex items-center justify-between border-b border-gray-200 pb-0.5">
               <span className="text-gray-700">الدفعة النقدية المقدمة:</span>
-              <span className="font-mono font-black text-black">{formatNumber(c.downPaymentIQD)} د.ع</span>
+              <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.downPaymentIQD)} د.ع</span>
             </div>
             <div className="flex items-center justify-between border-b border-gray-200 pb-0.5">
               <span className="text-gray-700">عدد الأقساط الشهرية:</span>
-              <span className="font-mono font-black text-black">{c.monthsCount} شهر</span>
+              <span className="font-mono font-black text-black whitespace-nowrap">{c.monthsCount} شهر</span>
             </div>
             <div className="flex items-center justify-between pt-0.5">
               <span className="text-black font-extrabold">المبلغ المتبقي بالتقسيط:</span>
-              <span className="font-mono text-[10.5px] font-black text-black">{formatNumber(c.financedAmountIQD)} د.ع</span>
+              <span className="font-mono text-[10px] font-black text-black whitespace-nowrap">{formatNumber(c.financedAmountIQD)} د.ع</span>
             </div>
           </div>
 
           <div className="border border-black rounded p-1.5 space-y-1 bg-white text-left">
             <div className="flex items-center justify-between border-b border-gray-200 pb-0.5">
               <span className="text-gray-700 font-bold">المبلغ الإجمالي:</span>
-              <span className="font-mono font-black text-black">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
+              <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
             </div>
             <div className="flex items-center justify-between border-b border-gray-200 pb-0.5">
               <span className="text-gray-700 font-bold">القسط الشهري:</span>
-              <span className="font-mono font-black text-black">{formatNumber(c.monthlyInstallmentIQD)} د.ع</span>
+              <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.monthlyInstallmentIQD)} د.ع</span>
             </div>
             <div className="flex items-center justify-between pt-0.5 font-black text-[10px]">
               <span>المبلغ الصافي:</span>
-              <span className="font-mono text-[10.5px]">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
+              <span className="font-mono text-[10px] whitespace-nowrap">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
             </div>
           </div>
         </div>
@@ -753,24 +930,15 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           فقط: <span className="font-black text-black">{tafqeetIQD(c.totalSalePriceIQD)}</span>
         </div>
 
-        {/* Footer Strip with Signatures & Barcode */}
-        <div className="pt-1.5 border-t border-black flex items-center justify-between text-[8.5px] font-bold">
-          <div className="space-y-0.5 text-right">
-            <p><span className="text-gray-700">الملاحظات :</span> عقد بيع بالتقسيط المباشر</p>
-            <p><span className="text-gray-700">منظم الوصل :</span> الحسابات • {copyNote}</p>
+        {/* Clean Signatures Footer */}
+        <div className="invoice-signatures pt-2 border-t border-black grid grid-cols-2 gap-6 text-center text-[9.5px] font-extrabold">
+          <div className="invoice-sig-col flex flex-col items-center">
+            <span className="text-black">توقيع المشتري</span>
+            <div className="invoice-sig-line w-40 border-b border-dashed border-gray-500 mt-5" />
           </div>
-
-          <div className="text-center space-y-1">
-            <p className="text-[9px] font-black">الخطأ والسهو مرجوع للطرفين</p>
-            <div className="flex items-center gap-6 text-[8px] text-gray-600">
-              <span>توقيع المشتري: ....................</span>
-              <span>توقيع وختم الإدارة: ....................</span>
-            </div>
-          </div>
-
-          <div className="text-left">
-            <div className="tracking-[3px] font-black text-sm leading-none font-mono">|||| ||||| || ||| ||||</div>
-            <span className="text-[8px] font-bold block mt-0.5 font-sans">رقم الفاتورة: <span className="font-mono font-bold">{invoiceNo}</span></span>
+          <div className="invoice-sig-col flex flex-col items-center">
+            <span className="text-black">الادارة</span>
+            <div className="invoice-sig-line w-40 border-b border-dashed border-gray-500 mt-5" />
           </div>
         </div>
       </div>
@@ -927,7 +1095,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
               }`}
             >
               <Award className="w-3.5 h-3.5" />
-              <span>عقد تقسيط رسمي (A4)</span>
+              <span>عقد بيع بالتقسيط (A4)</span>
             </button>
 
             <button
@@ -1030,157 +1198,138 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
         <div id="printable-hub-document" className="flex-1 overflow-y-auto p-4 sm:p-6 bg-white text-black font-sans">
           {/* TAB 1: OFFICIAL SALES INVOICE (2x A5 in 1x A4 Page) */}
           {activeDocTab === 'INVOICE' && (
-            <div className="w-full max-w-[195mm] mx-auto space-y-2 bg-white text-black print-a4-dual-a5-sheet">
+            <div className="w-full max-w-[196mm] mx-auto bg-white text-black print-a4-dual-a5-sheet">
               {/* TOP VOUCHER: Customer Copy (نسخة الزبون) */}
-              {renderA5InvoiceVoucher('CUSTOMER', 'نسخة الزبون (أصلية)', 'سند استلام البضاعة للمشتري')}
+              {renderA5InvoiceVoucher('نسخة الزبون (أصلية)')}
 
-              {/* MIDDLE DIVIDER: Scissors Cut Line (Shown in DUAL mode and in Print) */}
+              {/* Clean Subtle Dashed Cut Divider (No extra text) */}
               {(invoiceScreenMode === 'DUAL_A5' || typeof window !== 'undefined') && (
-                <div className="scissors-cut-divider py-1 flex items-center justify-center gap-2 text-[9px] font-bold text-gray-700 border-y border-dashed border-gray-400 bg-white my-1">
-                  <Scissors className="w-3.5 h-3.5" />
-                  <span className="tracking-widest">----------------- خط القص والفصل (نسخة المشتري بالأعلى / نسخة الإدارة بالأسفل) -----------------</span>
-                  <Scissors className="w-3.5 h-3.5 rotate-180" />
-                </div>
+                <div className="invoice-cut-divider border-t border-dashed border-gray-400 my-3" />
               )}
 
               {/* BOTTOM VOUCHER: Company Copy (نسخة الإدارة) */}
               {(invoiceScreenMode === 'DUAL_A5' || typeof window !== 'undefined') && (
-                renderA5InvoiceVoucher('COMPANY', 'نسخة الإدارة (سند حفظ)', 'سند الإدارة والمحاسبة')
+                renderA5InvoiceVoucher('نسخة الإدارة (سند حفظ)')
               )}
             </div>
           )}
 
-          {/* TAB 2: OFFICIAL LEGAL INSTALLMENT CONTRACT (A4 Portrait) */}
+          {/* TAB 2: OFFICIAL LEGAL INSTALLMENT CONTRACT (A4 Portrait - 100% Arabic & RTL) */}
           {activeDocTab === 'CONTRACT' && (
-            <div className="w-full max-w-[195mm] mx-auto border-2 border-black rounded-xl p-6 space-y-4 text-[11.5px] leading-relaxed text-black bg-white shadow-none">
+            <div
+              dir="rtl"
+              className="contract-a4-sheet w-full max-w-[195mm] min-h-[270mm] mx-auto border-2 border-black rounded-xl p-6 sm:p-7 flex flex-col justify-between text-[11.5px] leading-relaxed text-black bg-white shadow-none text-right font-sans"
+            >
               {/* Header */}
-              <div className="flex items-center justify-between border-b-2 border-black pb-3">
-                <div className="text-right space-y-0.5">
-                  <h2 className="text-lg font-black text-black">{profile.companyName}</h2>
-                  <p className="text-[11px] text-gray-800 font-bold">{profile.companyActivity}</p>
-                  <p className="text-[10px] text-gray-600">{profile.companyAddress}</p>
-                </div>
-
-                <div className="border-2 border-black px-5 py-1.5 rounded-lg text-center bg-white">
-                  <h1 className="text-lg font-black tracking-wide text-black">عقد بيع بالتقسيط وكفالة ضامنة</h1>
-                  <span className="text-[11px] font-mono font-bold block mt-0.5">رقم العقد: {getContractNumber(c)}</span>
-                </div>
-
-                <div className="text-left font-mono text-[11px]">
-                  <p className="font-bold">التاريخ: {c.startDate}</p>
-                  <p className="text-gray-600 mt-0.5">سامراء - صلاح الدين</p>
+              <div className="text-center space-y-1.5 border-b-2 border-black pb-3">
+                <p className="text-[13px] font-bold text-gray-800">بسم الله الرحمن الرحيم</p>
+                <h1 className="text-2xl font-black tracking-wide text-black">((امان للتجارة والبيع بالتقسيط))</h1>
+                <div className="flex items-center justify-between pt-1 text-[11.5px]">
+                  <span className="font-mono font-bold">رقم العقد: {getContractNumber(c)}</span>
+                  <h2 className="text-base font-extrabold text-black underline underline-offset-4">عقد بيع</h2>
+                  <span className="font-mono font-bold">التاريخ: {c.startDate}</span>
                 </div>
               </div>
 
-              {/* Legal Introduction */}
-              <p className="text-justify font-medium leading-relaxed bg-white p-2 rounded border border-gray-300 text-[11px]">
-                بعون الله تعالى وتوفيقه، تم إبرام هذا العقد في يوم <strong>{formatDate(new Date(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</strong> بين كل من الأطراف التالية صفاتهم وأهليتهم القانونية المعتبرة:
-              </p>
+              {/* Legal Opening */}
+              <div className="font-bold text-[12px] text-justify pt-1 pb-0.5">
+                في يوم <span className="font-mono">{c.startDate}</span> تم الاتفاق بين الطرف الأول والطرف الثاني على ما يلي: -
+              </div>
 
-              {/* Parties Block */}
-              <div className="space-y-2 text-[11px]">
-                {/* First Party */}
-                <div className="border border-black rounded p-2 bg-white">
-                  <span className="font-black block text-black border-b border-gray-300 pb-0.5 mb-1">
-                    الطرف الأول (البائع / الممول):
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div><strong>الاسم:</strong> {profile.companyName} (المستثمر: {c.investorName})</div>
-                    <div><strong>العنوان:</strong> {profile.companyAddress}</div>
-                    <div><strong>الهاتف:</strong> {profile.companyPhone || '07772004002 / 07872004002'}</div>
-                    <div><strong>الصفة:</strong> المالك والممول للبضاعة المبيعة</div>
+              {/* 10 Clauses List (Strictly verbatim matching Word Document) */}
+              <div className="contract-clauses space-y-2.5 text-[11.5px] leading-relaxed text-justify flex-1 flex flex-col justify-between py-1.5">
+                <p>
+                  <strong>1. </strong>
+                  باع الطرف الأول للطرف الثاني السلعة التي تم الاتفاق عليها والمبينة في القائمة المرفقة طيا بثمن اجمالي قدره ({formatNumber(c.totalSalePriceIQD)}) دينار عراقي.
+                </p>
+                <p>
+                  <strong>2. </strong>
+                  تم اعتبار المبلغ الاجمالي في البند (1) دين على الطرف الثاني يلتزم بتسديده خلال مدة ({c.monthsCount}) شهرا على ان تسدد اقساطها في الموعد المحدد كل شهر دون تأخير وفقا لتاريخ هذا العقد.
+                </p>
+                <p>
+                  <strong>3. </strong>
+                  اقر الطرف الثاني أنه قد عاين البضاعة المبينة في القائمة المذكورة أعلاه معاينة تامة مانعة للجهالة الفاحشة واستلمها ورضي بها دون أدنى مسؤولية على الطرف الاول.
+                </p>
+                <p>
+                  <strong>4. </strong>
+                  يعتبر الكفيل (الكفيل الضامن) ضامنا للطرف الثاني ومتضامنا معه في الالتزام بالعقد وتسديد كامل مبلغ الدين وفقا لشروط واحكام هذا العقد.
+                </p>
+                <p>
+                  <strong>5. </strong>
+                  يقدم الطرف الثاني ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي أو منشآت أو عقارات او كمبيالة او بطاقة وظيفية او بطاقة دفع الكتروني حيث ما يثبت أنه يستطيع سداد قيمة البضاعة التي اشتراها حيث تعتبر ضمان حتى تسديد اخر قسط من المبلغ الكلي المطلوب.
+                </p>
+                <p>
+                  <strong>6. </strong>
+                  يحق للطرف الاول اللجوء إلى الكفيل وحسب الضمانات المقدمة منه لاقتضاء قيمة البضاعة في حال تعسر الطرف الثاني عن السداد وبعكسه يحق له اللجوء للقضاء لاقتضاء قيمتها.
+                </p>
+                <p>
+                  <strong>7. </strong>
+                  الطرف الأول غير مسؤول عن أي ضرر يصيب البضاعة بعد تسليمها للطرف الثاني مادام أنه قد سلمها له حسب المتفق عليه وحسب ما أرادها الطرف الثاني.
+                </p>
+                <p>
+                  <strong>8. </strong>
+                  يتنازل الطرف الاول عن أي ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي أو منشآت أو عقارات او كمبيالة او بطاقة وظيفية او بطاقة دفع الكتروني للطرف الثاني، فور استكمال تسديد المبلغ الكلي.
+                </p>
+                <p>
+                  <strong>9. </strong>
+                  أي مصروفات ورسوم وأتعاب المحامي في حال اقام الطرف الاول دعوة قضائية على الطرف الثاني عند النكول في هذا العقد او عدم سداد الاقساط المترتبة على هذا العقد يكون الطرف الثاني ملزم بدفعها عند اثبات احقية الطرف الاول امام المحكمة.
+                </p>
+                <p>
+                  <strong>10. </strong>
+                  يحرر عقد البيع هذا من ثلاث نسخ بيد كل طرف نسخة للعمل بها وقت اللزوم.
+                </p>
+              </div>
+
+              {/* Signatures & Legal Endorsement Section */}
+              <div className="pt-4 border-t-2 border-black space-y-5">
+                {/* Row 1: First Party & Second Party */}
+                <div className="grid grid-cols-2 gap-8 text-right text-[11.5px]">
+                  {/* First Party */}
+                  <div className="space-y-1">
+                    <p className="font-black text-black">الطرف الأول</p>
+                    <p className="font-bold">مكتب امان للتجارة والبيع بالتقسيط</p>
+                    <p className="font-mono text-gray-700">رقم الاجازة ( &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; )</p>
+                    <div className="pt-6 text-[10.5px] text-gray-600">
+                      <span>التوقيع والختم: ............................................</span>
+                    </div>
+                  </div>
+
+                  {/* Second Party */}
+                  <div className="space-y-1">
+                    <p className="font-black text-black">الطرف الثاني</p>
+                    <p className="font-bold">{c.borrowerName}</p>
+                    <p className="text-gray-700">
+                      المعرف بالهوية المرفقة {borrower?.nationalId ? `(${borrower.nationalId})` : '( .............................. )'}
+                    </p>
+                    <div className="pt-6 text-[10.5px] text-gray-600">
+                      <span>التوقيع والبصمة الإبهامية: ............................................</span>
+                    </div>
                   </div>
                 </div>
 
-                {/* Second Party (Borrower) */}
-                <div className="border border-black rounded p-2 bg-white">
-                  <span className="font-black block text-black border-b border-gray-300 pb-0.5 mb-1">
-                    الطرف الثاني (المشتري / الزبون):
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div><strong>الاسم الكامل:</strong> {c.borrowerName}</div>
-                    <div><strong>رقم الهاتف:</strong> {borrower?.phone || 'غير مسجل'}</div>
-                    <div><strong>العنوان السكني:</strong> {borrower?.city || 'سامراء'} - {borrower?.address || ''}</div>
-                    <div><strong>رقم الهوية / الموحدة:</strong> {borrower?.nationalId || 'IQ-XXXXXX'}</div>
-                    <div><strong>الوظيفة / الدائرة:</strong> {borrower?.jobTitle || 'موظف'}</div>
-                    <div><strong>الدخل الشهري:</strong> {borrower?.monthlyIncomeIQD ? `${formatNumber(borrower.monthlyIncomeIQD)} د.ع` : '---'}</div>
+                {/* Row 2: Date & Guarantor */}
+                <div className="grid grid-cols-2 gap-8 text-right text-[11.5px] pt-1">
+                  <div className="flex items-end font-mono text-gray-800 text-[11.5px]">
+                    <span>في &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/ 202</span>
                   </div>
-                </div>
 
-                {/* Third Party (Guarantor) */}
-                <div className="border border-black rounded p-2 bg-white">
-                  <span className="font-black block text-black border-b border-gray-300 pb-0.5 mb-1">
-                    الطرف الثالث (الكفيل الضامن والتضامني):
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div><strong>الاسم الكامل:</strong> {guarantorName}</div>
-                    <div><strong>رقم الهاتف:</strong> {guarantor?.phone || 'غير مسجل'}</div>
-                    <div><strong>دائرة / وزارة الكفيل:</strong> {guarantor?.department || 'تربية صلاح الدين / سامراء'}</div>
-                    <div><strong>رقم كتاب الكفالة:</strong> {guarantor?.letterNumber || 'كتاب رسمي'}</div>
-                    <div><strong>تاريخ كتاب الكفالة:</strong> {guarantor?.letterDate || c.startDate}</div>
-                    <div><strong>رقم الهوية:</strong> {guarantor?.nationalId || 'IQ-XXXXXX'}</div>
+                  {/* Guarantor */}
+                  <div className="space-y-1">
+                    <p className="font-black text-black">الكفيل الضامن</p>
+                    <p className="font-bold">{guarantorName}</p>
+                    <p className="text-gray-700">
+                      المعرف بالهوية المرفقة {guarantor?.nationalId ? `(${guarantor.nationalId})` : '( .............................. )'}
+                    </p>
+                    <div className="pt-6 text-[10.5px] text-gray-600">
+                      <span>التوقيع والبصمة الإبهامية: ............................................</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Financial Terms Table */}
-              <div>
-                <h4 className="font-black text-[11px] mb-1 text-black">بيانات المبيع والمبالغ المالية المتفق عليها:</h4>
-                <table className="w-full text-center border-collapse border border-black text-[11px]">
-                  <thead>
-                    <tr className="bg-gray-100 font-black border-b border-black">
-                      <th className="border border-black p-1.5">المادة المبيعة</th>
-                      <th className="border border-black p-1.5">سعر البيع الإجمالي</th>
-                      <th className="border border-black p-1.5">المقدمة المستلمة</th>
-                      <th className="border border-black p-1.5">المبلغ المؤجل</th>
-                      <th className="border border-black p-1.5">عدد الأشهر</th>
-                      <th className="border border-black p-1.5">القسط الشهري</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="font-bold font-mono">
-                      <td className="border border-black p-1.5 font-sans font-extrabold">{c.inventoryItemName}</td>
-                      <td className="border border-black p-1.5">{formatNumber(c.totalSalePriceIQD)} د.ع</td>
-                      <td className="border border-black p-1.5">{formatNumber(c.downPaymentIQD)} د.ع</td>
-                      <td className="border border-black p-1.5">{formatNumber(c.financedAmountIQD)} د.ع</td>
-                      <td className="border border-black p-1.5 font-sans">{c.monthsCount} شهر</td>
-                      <td className="border border-black p-1.5 font-extrabold">{formatNumber(c.monthlyInstallmentIQD)} د.ع</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Legal Clauses */}
-              <div className="space-y-1 text-[10px] leading-tight border-t border-gray-400 pt-2 text-justify">
-                <p><strong>البند الأول:</strong> أقر الطرف الثاني باستلامه المبيع المذكور بحالة ممتازة ومطابقة للمواصفات معاينة نافية للجهالة شرعاً وقانوناً.</p>
-                <p><strong>البند الثاني:</strong> يلتزم الطرف الثاني بدفع الأقساط الشهرية في مواعيد استحقاقها المحددة في جدول الأقساط الملحق بهذا العقد دون أي تأخير.</p>
-                <p><strong>البند الثالث (كفالة تضامنية مطلقة):</strong> يضمن الطرف الثالث (الكفيل) سداد كافة المبالغ المستحقة بذمة الطرف الثاني كفالة تضامنية وتكافلية مطلقة، ويحق للطرف الأول الرجوع على الكفيل ومطالبته والاستقطاع المباشر من راتبه أو مستحقاته عند تخلف المدين.</p>
-                <p><strong>البند الرابع:</strong> في حال تأخر الطرف الثاني عن سداد قسطين متتاليين تسقط جميع الآجال وتصبح كامل الذمة المتبقية واجبة الأداء فوراً ويتحمل المشتري والكفيل كافة المصاريف القانونية والقضائية.</p>
-                <p><strong>البند الخامس:</strong> يخضع هذا العقد لأحكام القانون العراقي النافذ، وتختص محاكم قضاء سامراء بالنظر في أي نزاع ينشأ عنه.</p>
-              </div>
-
-              {/* Signatures & Stamp Blocks */}
-              <div className="pt-4 border-t-2 border-black grid grid-cols-3 gap-3 text-center text-[11px] font-bold">
-                <div className="space-y-8">
-                  <p className="font-black">الطرف الأول (الشركة / الممول)</p>
-                  <div className="border-t border-dashed border-gray-500 pt-0.5 text-[10px] text-gray-600">
-                    التوقيع والختم الرسمي
-                  </div>
-                </div>
-
-                <div className="space-y-8">
-                  <p className="font-black">الطرف الثاني (المشتري / الزبون)</p>
-                  <div className="border-t border-dashed border-gray-500 pt-0.5 text-[10px] text-gray-600">
-                    التوقيع والبصمة الإبهامية
-                  </div>
-                </div>
-
-                <div className="space-y-8">
-                  <p className="font-black">الطرف الثالث (الكفيل الضامن)</p>
-                  <div className="border-t border-dashed border-gray-500 pt-0.5 text-[10px] text-gray-600">
-                    التوقيع والبصمة الإبهامية
-                  </div>
-                </div>
+              {/* Official Office Footer (Word Document Footer) */}
+              <div className="border-t border-black pt-2.5 text-center text-[10.5px] font-bold text-gray-800 font-mono">
+                صلاح الدين - سامراء – الضباط / موبايل (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;) - (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;)
               </div>
             </div>
           )}

@@ -65,11 +65,33 @@ export async function POST(req: Request) {
     const depositAmount = Number(amountIQD);
     const newBalance = Number(wallet.balanceIQD) + depositAmount;
     const newCapital = Number(wallet.totalCapitalDepositedIQD) + depositAmount;
-    const refNo = `DEP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
     const parsedDate = date && !isNaN(Date.parse(date)) ? new Date(date) : new Date();
 
     const result = await db.transaction(async (tx) => {
+      // Determine next sequential receipt number (1, 2, 3, 4...)
+      let refNo = '1';
+      try {
+        const recentTxs = await tx
+          .select({ referenceNo: ledgerTransactions.referenceNo })
+          .from(ledgerTransactions)
+          .where(eq(ledgerTransactions.type, 'DEPOSIT'))
+          .limit(500);
+        const numericRefs = recentTxs
+          .map((t) => {
+            const raw = String(t.referenceNo || '').trim();
+            if (/^\d+$/.test(raw)) {
+              const n = parseInt(raw, 10);
+              return !isNaN(n) && n > 0 && n < 1000 ? n : null;
+            }
+            return null;
+          })
+          .filter((n): n is number => n !== null);
+        refNo = numericRefs.length > 0 ? String(Math.max(...numericRefs) + 1) : '1';
+      } catch {
+        refNo = '1';
+      }
+
       // 1. Update Wallet by its real DB UUID
       const [updatedWallet] = await tx
         .update(wallets)

@@ -34,11 +34,14 @@ import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { ActiveTab } from '@/components/layout/Sidebar';
+import { usePermissions } from '@/context/PermissionContext';
+import { normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 
 interface OverdueViewProps {
   store: SimulationStore;
   onPaySchedule?: (contractId: string, scheduleId: string, customPaidAmountIQD?: number, paidDate?: string) => Promise<any> | void;
   setActiveTab?: (tab: ActiveTab) => void;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type FilterCategory = 'ALL' | 'CRITICAL' | 'MODERATE' | 'RECENT' | 'DUE_TODAY' | 'UPCOMING';
@@ -72,8 +75,12 @@ interface OverdueScheduleRow {
 export const OverdueView: React.FC<OverdueViewProps> = ({
   store,
   onPaySchedule,
-  setActiveTab
+  setActiveTab,
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
+  const profile = normalizeCompanyReportProfile(store.companyProfile);
   // Modal states
   const [isCollectorModalOpen, setIsCollectorModalOpen] = useState<boolean>(false);
   const [collectorInitialFilter, setCollectorInitialFilter] = useState<'ALL' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING'>('OVERDUE');
@@ -264,13 +271,18 @@ export const OverdueView: React.FC<OverdueViewProps> = ({
       cleanPhone = '964' + digits;
     }
 
-    const message = `السلام عليكم ورحمة الله، أخي الكريم ${borrowerName}، نود تذكيركم بحلول موعد قسطكم الشهري رقم (${instNum}) بمبلغ (${formatNumber(amount)} د.ع) لعقد (${item}). نرجو التفضل بالتسديد شاكرين حسن تعاونكم - شركة أمان للتقسيط سامراء`;
+    const companySignOff = [profile.companyName, profile.companyAddress].filter(Boolean).join(' - ');
+    const message = `السلام عليكم ورحمة الله، أخي الكريم ${borrowerName}، نود تذكيركم بحلول موعد قسطكم الشهري رقم (${instNum}) بمبلغ (${formatNumber(amount)} د.ع) لعقد (${item}). نرجو التفضل بالتسديد شاكرين حسن تعاونكم - ${companySignOff}`;
 
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
 
   // Open pay modal
   const handleOpenPay = (row: OverdueScheduleRow) => {
+    if (!hasPermission('INSTALLMENTS_PAY')) {
+      alert('عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط');
+      return;
+    }
     setPayTarget(row);
     setPayAmount(row.amountIQD);
     setPayDate(new Date().toISOString().split('T')[0]);
@@ -278,6 +290,10 @@ export const OverdueView: React.FC<OverdueViewProps> = ({
 
   // Confirm pay
   const handleConfirmPay = async () => {
+    if (!hasPermission('INSTALLMENTS_PAY')) {
+      alert('عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط');
+      return;
+    }
     if (!payTarget || !onPaySchedule) return;
     setIsPaying(true);
     try {
@@ -320,28 +336,32 @@ export const OverdueView: React.FC<OverdueViewProps> = ({
           {/* Header Action Buttons */}
           <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
             <PrivacyToggleButton />
-            <button
-              onClick={() => {
-                setCollectorInitialFilter('OVERDUE');
-                setIsCollectorModalOpen(true);
-              }}
-              className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-sm shadow-xl shadow-red-600/30 transition-all duration-200 hover:scale-[1.02]"
-            >
-              <Printer className="w-4 h-4" />
-              <span>طباعة كشف المحصل (A4)</span>
-            </button>
+            {(hasPermission('COLLECTION_PRINT') || hasPermission('INSTALLMENTS_PAY')) && (
+              <button
+                onClick={() => {
+                  setCollectorInitialFilter('OVERDUE');
+                  setIsCollectorModalOpen(true);
+                }}
+                className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-sm shadow-xl shadow-red-600/30 transition-all duration-200 hover:scale-[1.02] cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>طباعة كشف المحصل (A4)</span>
+              </button>
+            )}
 
-            <button
-              onClick={() => {
-                setCollectorInitialFilter('ALL');
-                setIsCollectorModalOpen(true);
-              }}
-              className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 border border-slate-700 text-sm font-semibold transition-colors"
-              title="طباعة شاملة للمتأخرات والمستحقات القادمة"
-            >
-              <FileText className="w-4 h-4 text-slate-400" />
-              <span>كشف شامل للمستحقات</span>
-            </button>
+            {(hasPermission('COLLECTION_PRINT') || hasPermission('INSTALLMENTS_PAY')) && (
+              <button
+                onClick={() => {
+                  setCollectorInitialFilter('ALL');
+                  setIsCollectorModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 border border-slate-700 text-sm font-semibold transition-colors cursor-pointer"
+                title="طباعة شاملة للمتأخرات والمستحقات القادمة"
+              >
+                <FileText className="w-4 h-4 text-slate-400" />
+                <span>كشف شامل للمستحقات</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -730,10 +750,10 @@ export const OverdueView: React.FC<OverdueViewProps> = ({
                           </a>
 
                           {/* Quick Pay */}
-                          {onPaySchedule && (
+                          {onPaySchedule && hasPermission('INSTALLMENTS_PAY') && (
                             <button
                               onClick={() => handleOpenPay(row)}
-                              className="px-2.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-xs font-bold transition-colors flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
                               title="تسديد القسط واستلام المبلغ"
                             >
                               <DollarSign className="w-3.5 h-3.5" />
@@ -742,13 +762,15 @@ export const OverdueView: React.FC<OverdueViewProps> = ({
                           )}
 
                           {/* Documents Hub */}
-                          <button
-                            onClick={() => setDocumentModalContractId(row.contractId)}
-                            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
-                            title="عرض سندات العقد"
-                          >
-                            <FileText className="w-4 h-4" />
-                          </button>
+                          {hasPermission('CONTRACTS_PRINT') && (
+                            <button
+                              onClick={() => setDocumentModalContractId(row.contractId)}
+                              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer"
+                              title="عرض سندات العقد"
+                            >
+                              <FileText className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -110,6 +110,7 @@ export async function GET(req: Request) {
     });
 
     const adminPasscode = settingsMap['admin_passcode'] || '2026';
+    const resetPasscode = settingsMap['reset_passcode'] || adminPasscode || '2026';
 
     // Auto-heal/seed System Admin (أحمد إياد) if missing from Neon DB
     const adminEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ammaniqclone.com').toLowerCase().trim();
@@ -160,12 +161,14 @@ export async function GET(req: Request) {
         directSchedules: allDirectDebtSchedules,
         trashItems: allTrashItems,
         adminPasscode: adminPasscode,
+        resetPasscode: resetPasscode,
         privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
         privacyAutoHideSeconds: settingsMap['privacy_auto_hide_seconds'] !== undefined && settingsMap['privacy_auto_hide_seconds'] !== null
           ? Number(settingsMap['privacy_auto_hide_seconds'])
           : 30,
         settings: {
           adminPasscode,
+          resetPasscode,
           privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
           privacyAutoHideSeconds: settingsMap['privacy_auto_hide_seconds'] !== undefined && settingsMap['privacy_auto_hide_seconds'] !== null
             ? Number(settingsMap['privacy_auto_hide_seconds'])

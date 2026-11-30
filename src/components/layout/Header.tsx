@@ -43,10 +43,10 @@ export const Header: React.FC<HeaderProps> = ({
   onSignOut,
   onOpenWelcomeBanner
 }) => {
-  const empName = currentEmployee ? currentEmployee.name : 'أحمد إياد';
+  const empName = currentEmployee?.name || 'جاري التحميل...';
 
-  const empRole = currentEmployee ? currentEmployee.role : 'مدير النظام';
-  const permCount = currentEmployee ? (currentEmployee.role === 'مدير النظام' ? SYSTEM_PERMISSIONS.length : currentEmployee.permissions.length) : SYSTEM_PERMISSIONS.length;
+  const empRole = currentEmployee?.role || 'موظف';
+  const permCount = currentEmployee ? (currentEmployee.role === 'مدير النظام' ? SYSTEM_PERMISSIONS.length : currentEmployee.permissions.length) : 0;
 
   return (
     <header className="print:hidden bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-6 sm:px-8 py-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 sticky top-0 z-20 shadow-lg">

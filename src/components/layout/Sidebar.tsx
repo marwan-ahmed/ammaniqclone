@@ -145,11 +145,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     saveSidebarOrder(reset);
   };
 
-  const empName = currentEmployee ? currentEmployee.name : 'أحمد إياد';
+  const empName = currentEmployee?.name || 'جاري التحميل...';
 
-  const empRole = currentEmployee ? currentEmployee.role : 'مدير النظام';
+  const empRole = currentEmployee?.role || 'موظف';
   const isSuperAdmin = empRole === 'مدير النظام';
-  const permCount = currentEmployee ? (isSuperAdmin ? SYSTEM_PERMISSIONS.length : (currentEmployee.permissions ? currentEmployee.permissions.length : 0)) : SYSTEM_PERMISSIONS.length;
+  const permCount = currentEmployee ? (isSuperAdmin ? SYSTEM_PERMISSIONS.length : (currentEmployee.permissions ? currentEmployee.permissions.length : 0)) : 0;
 
   return (
     <aside className="print:hidden w-60 lg:w-64 xl:w-72 2xl:w-80 h-screen sticky top-0 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-l border-slate-800 shadow-2xl select-none transition-all duration-200">

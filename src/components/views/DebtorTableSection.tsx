@@ -22,6 +22,7 @@ import {
   getVisibleEntries,
 } from '@/utils/debtLedger';
 import { formatNumber } from '@/utils/formatters';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface DebtorTableSectionProps {
   account: DebtorAccount;
@@ -38,6 +39,8 @@ export const DebtorTableSection: React.FC<DebtorTableSectionProps> = ({
   onUpdateAccount,
   onDeleteAccount,
 }) => {
+  const { hasPermission } = usePermissions();
+  const canManage = hasPermission('DEBT_LEDGER_MANAGE');
   const [entries, setEntries] = useState<DebtLedgerEntry[]>(() =>
     recalculateRunningEntries(account.entries)
   );
@@ -166,7 +169,7 @@ export const DebtorTableSection: React.FC<DebtorTableSectionProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {isDirty && (
+          {isDirty && canManage && (
             <button
               type="button"
               disabled={isSaving}
@@ -177,14 +180,16 @@ export const DebtorTableSection: React.FC<DebtorTableSectionProps> = ({
               <span>حفظ</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleAddRow}
-            className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5 text-emerald-400" />
-            <span>إضافة سطر</span>
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={handleAddRow}
+              className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5 text-emerald-400" />
+              <span>إضافة سطر</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -196,17 +201,19 @@ export const DebtorTableSection: React.FC<DebtorTableSectionProps> = ({
             <span>{isExpanded ? 'إخفاء الجدول' : 'عرض الجدول'}</span>
             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDeleteAccount(account.id, account.debtorName);
-            }}
-            title="حذف حساب المدين"
-            className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteAccount(account.id, account.debtorName);
+              }}
+              title="حذف حساب المدين"
+              className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -302,14 +309,18 @@ export const DebtorTableSection: React.FC<DebtorTableSectionProps> = ({
                       />
                     </td>
                     <td className="p-2 text-center">
-                      <button
-                        type="button"
-                        disabled={entries.length <= 1 || isSaving}
-                        onClick={() => handleDeleteRow(row.id)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-30 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canManage ? (
+                        <button
+                          type="button"
+                          disabled={entries.length <= 1 || isSaving}
+                          onClick={() => handleDeleteRow(row.id)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-30 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span className="text-slate-600 text-xs">—</span>
+                      )}
                     </td>
                   </tr>
                 ))}

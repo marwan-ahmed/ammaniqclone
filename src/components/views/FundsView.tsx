@@ -40,6 +40,7 @@ import { usePrivacy } from '@/context/PrivacyContext';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { getCapitalInvestors, getCapitalWallets } from '@/utils/investorSelectors';
+import { getNextDepositReceiptNumber } from '@/utils/receiptNumbering';
 
 interface FundsViewProps {
   store: SimulationStore;
@@ -136,7 +137,7 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
           previousBalance: prevBal,
           newBalance: store.companyWallet.balance,
           notes: data.notes,
-          recordedBy: 'أحمد إياد (مدير النظام)'
+          recordedBy: store.companyProfile?.managerName || 'مدير النظام'
         });
         setIsCompanyWithdrawReceiptModalOpen(true);
         return { success: true };
@@ -296,7 +297,7 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
         const refNumber =
           result.transaction?.referenceNo ||
           result.data?.transaction?.referenceNo ||
-          `DEP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+          getNextDepositReceiptNumber(store.transactions, store.numberingResetEpoch);
 
         const receiptData: DepositReceiptData = {
           referenceNo: refNumber,
@@ -310,7 +311,7 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
           walletName:
             targetWallet?.ownerName ||
             (targetWallet?.ownerType === 'COMPANY'
-              ? 'صندوق شركة أمان الرئيسي'
+              ? `صندوق ${store.companyProfile?.companyName || 'الشركة'} الرئيسي`
               : 'صندوق المستثمر'),
           ownerType: targetWallet?.ownerType || 'COMPANY',
           investorName: targetInvestor?.name || result.investorName,
@@ -318,12 +319,12 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
             targetInvestor?.name ||
             (targetWallet?.ownerType === 'INVESTOR'
               ? targetWallet?.ownerName
-              : 'إدارة شركة أمان (تغذية رأس المال الرئيسي)'),
+              : `إدارة ${store.companyProfile?.companyName || 'الشركة'} (تغذية رأس المال الرئيسي)`),
           amountIQD: depositAmt,
           previousBalance: prevBal,
           newBalance: newBal,
           notes: depositFormData.notes?.trim() || undefined,
-          paymentMethod: 'نقداً (صندوق كاش)',
+          paymentMethod: 'نقداً',
           recordedBy: 'قسم الحسابات والمالية'
         };
 
@@ -884,6 +885,8 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
         wallet={statementWallet || null}
         investor={statementInvestor || null}
         allTransactions={store.transactions}
+        contracts={store.contracts}
+        store={store}
       />
 
       {/* MODAL 3: Official Capital Deposit Receipt Modal (وصل وسند قبض رأس المال المالي القابل للطباعة) */}
@@ -891,6 +894,8 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
         isOpen={isDepositReceiptModalOpen}
         onClose={() => setIsDepositReceiptModalOpen(false)}
         receipt={selectedDepositReceipt}
+        companyProfile={store.companyProfile}
+        store={store}
       />
 
       {/* MODAL 4: Company Cash Withdrawal Modal (نافذة السحب النقدي من صندوق الشركة) */}
@@ -906,6 +911,8 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
         isOpen={isCompanyWithdrawReceiptModalOpen}
         onClose={() => setIsCompanyWithdrawReceiptModalOpen(false)}
         receipt={selectedCompanyWithdrawReceipt}
+        companyProfile={store.companyProfile}
+        store={store}
       />
     </div>
   );

@@ -1044,7 +1044,8 @@ describe('Referral System: Type Definitions and Contracts', () => {
       availableLiquidity: 10000000,
       totalProfitsEarned: 0,
       totalReferralCommissionsEarned: 0,
-      totalLossesIncurred: 0
+      totalLossesIncurred: 0,
+      createdAt: '2026-11-01'
     };
 
     const splits = getThreeWaySplitPercents(bakr);

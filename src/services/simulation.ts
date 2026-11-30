@@ -15,10 +15,11 @@ import {
   Employee,
   TrashItem,
   TrashEntityType,
+  InvestorLiabilitiesAudit,
   SYSTEM_PERMISSIONS
 } from '@/types/finance';
-import { getNextInvestorWithdrawalReceiptNumber } from '@/utils/receiptNumbering';
-import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { getNextInvestorWithdrawalReceiptNumber, getNextDepositReceiptNumber } from '@/utils/receiptNumbering';
+import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 
 export class SimulationStore {
   public companyWallet: Wallet;
@@ -34,6 +35,7 @@ export class SimulationStore {
   public employees: Employee[];
   public trashItems: TrashItem[];
   public adminPasscode: string;
+  public resetPasscode: string;
   public privacyPasscode: string;
   public privacyAutoHideSeconds: number;
   public numberingResetEpoch: string | null;
@@ -41,6 +43,7 @@ export class SimulationStore {
 
   constructor() {
     this.adminPasscode = '2026';
+    this.resetPasscode = '2026';
     this.privacyPasscode = '2026';
     this.privacyAutoHideSeconds = 30;
     this.numberingResetEpoch = null;
@@ -57,11 +60,14 @@ export class SimulationStore {
         if (cache.adminPasscode) {
           this.adminPasscode = String(cache.adminPasscode);
         }
+        if (cache.resetPasscode) {
+          this.resetPasscode = String(cache.resetPasscode);
+        }
         if (cache.numberingResetEpoch) {
           this.numberingResetEpoch = String(cache.numberingResetEpoch);
         }
         if (cache.companyProfile && typeof cache.companyProfile === 'object') {
-          this.companyProfile = { ...this.companyProfile, ...cache.companyProfile };
+          this.companyProfile = normalizeCompanyReportProfile(cache.companyProfile, this.companyProfile);
         }
       } catch {}
     }
@@ -366,7 +372,7 @@ export class SimulationStore {
       // Add Ledger Transaction record
       const newTx: LedgerTransaction = {
         id: `tx-${contract.borrowerId}-${sch.installmentNumber}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-        referenceNo: `PAY-2026-30${sch.installmentNumber}`,
+        referenceNo: String(sch.receiptNumber || sch.installmentNumber),
         date: todayStr,
         type: 'PAYMENT_RECEIVED',
         investorId: isCompanyContract ? this.companyWallet.id : investor?.id,
@@ -510,7 +516,7 @@ export class SimulationStore {
     if (data.capitalAmount > 0) {
       const initTx: LedgerTransaction = {
         id: `tx-dep-init-${Date.now()}`,
-        referenceNo: `DEP-${Math.floor(1000 + Math.random() * 9000)}`,
+        referenceNo: getNextDepositReceiptNumber(this.transactions, this.numberingResetEpoch),
         date: invDate,
         type: 'DEPOSIT',
         investorId,
@@ -919,7 +925,7 @@ export class SimulationStore {
     }
 
     const txDate = data.date || new Date().toISOString().split('T')[0];
-    const refNo = `DEP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const refNo = getNextDepositReceiptNumber(this.transactions, this.numberingResetEpoch);
     const newTx: LedgerTransaction = {
       id: `tx-dep-${Date.now()}`,
       referenceNo: refNo,
@@ -1021,7 +1027,20 @@ export class SimulationStore {
 
     const itemId = `inv-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
     const sku = data.sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`;
-    const invoiceId = data.purchaseInvoiceId || `PUR-${Math.floor(100 + Math.random() * 900)}`;
+    let invoiceId = data.purchaseInvoiceId && data.purchaseInvoiceId.trim() ? data.purchaseInvoiceId.trim() : '';
+    if (!invoiceId) {
+      const maxPurNum = this.transactions
+        .filter((t) => t.type === 'PURCHASE_INVENTORY')
+        .reduce((max, t) => {
+          const raw = String(t.referenceNo || '').trim();
+          if (/^\d+$/.test(raw)) {
+            const n = parseInt(raw, 10);
+            if (!isNaN(n) && n > 0 && n < 1000 && n > max) return n;
+          }
+          return max;
+        }, 0);
+      invoiceId = String(maxPurNum + 1);
+    }
     const purDate = data.date || new Date().toISOString().split('T')[0];
 
     const newItem: InventoryItem = {
@@ -2530,27 +2549,155 @@ export class SimulationStore {
     };
   }
 
-  // Delete Investor (soft-delete to Recycle Bin)
-  public deleteInvestor(investorId: string, deletedBy: string = 'مدير النظام'): { success: boolean; message: string } {
-    const index = this.investors.findIndex(i => i.id === investorId);
+  // Check whether an investor has outstanding liabilities, active contracts, wallet balances, or inventory items
+  public checkInvestorLiabilities(investorId: string): InvestorLiabilitiesAudit {
+    const inv = this.investors.find((i) => i.id === investorId);
+    if (!inv) {
+      return {
+        canDelete: false,
+        reasons: ['المستثمر غير موجود في النظام'],
+        activeContractsCount: 0,
+        totalContractsCount: 0,
+        remainingContractsDebtIQD: 0,
+        walletBalanceIQD: 0,
+        inventoryItemsCount: 0,
+        totalInventoryUnits: 0,
+        referredInvestorsCount: 0
+      };
+    }
+
+    const reasons: string[] = [];
+
+    // 1. Check contracts
+    const invContracts = this.contracts.filter((c) => c.investorId === investorId);
+    const activeContracts = invContracts.filter((c) => {
+      if (c.status === 'ACTIVE') return true;
+      if (Array.isArray(c.schedules) && c.schedules.some((s) => s.status !== 'PAID')) return true;
+      return false;
+    });
+
+    const remainingContractsDebtIQD = activeContracts.reduce((sum, c) => {
+      const unpaid = Array.isArray(c.schedules)
+        ? c.schedules.filter((s) => s.status !== 'PAID').reduce((sSum, s) => sSum + (s.amountIQD || 0), 0)
+        : (c.financedAmountIQD || 0);
+      return sum + unpaid;
+    }, 0);
+
+    if (activeContracts.length > 0 || remainingContractsDebtIQD > 0) {
+      reasons.push(
+        `يوجد ${activeContracts.length} عقود تقسيط جارية ونشطة بذمة المستثمر بإجمالي متبقي غير مسدد قدره (${remainingContractsDebtIQD.toLocaleString('en-US')} د.ع)`
+      );
+    } else if (invContracts.length > 0) {
+      reasons.push(
+        `توجد (${invContracts.length}) عقود وفواتير مؤرشفة مسجلة باسم المستثمر لا يمكن فصلها حفاظاً على سجل الفواتير`
+      );
+    }
+
+    // 2. Check wallet balance / fund liquidity
+    const w = this.wallets.find((wallet) => wallet.id === inv.walletId || wallet.ownerId === inv.id);
+    const walletBalanceIQD = w ? Number(w.balance || 0) : 0;
+
+    if (walletBalanceIQD > 0) {
+      reasons.push(
+        `توجد سيولة نقدية متبقية بالصندوق قدرها (${walletBalanceIQD.toLocaleString('en-US')} د.ع) يجب سحبها وتصفية الصندوق أولاً`
+      );
+    } else if (walletBalanceIQD < 0) {
+      reasons.push(
+        `محفظة المستثمر مكشوفة/مدينة للشركة بمبلغ (${Math.abs(walletBalanceIQD).toLocaleString('en-US')} د.ع) يجب تسويته أولاً`
+      );
+    }
+
+    // 3. Check inventory goods owned by investor
+    const invItems = this.inventory.filter((item) => item.investorId === investorId && (item.quantity || 0) > 0);
+    const totalInventoryUnits = invItems.reduce((sum, item) => sum + (item.quantity || 0), 0);
+
+    if (totalInventoryUnits > 0) {
+      reasons.push(
+        `توجد بضائع مسجلة باسم المستثمر في المخزن بعدد (${totalInventoryUnits} قطعة) لم تُبع بعد`
+      );
+    }
+
+    // 4. Check referral network
+    const referred = this.investors.filter((other) => other.contract?.referrerId === investorId);
+    if (referred.length > 0) {
+      reasons.push(
+        `المستثمر مسجل كجهة إحالة لـ (${referred.length}) مستثمرين نشطين بالشبكة`
+      );
+    }
+
+    return {
+      canDelete: reasons.length === 0,
+      reasons,
+      activeContractsCount: activeContracts.length,
+      totalContractsCount: invContracts.length,
+      remainingContractsDebtIQD,
+      walletBalanceIQD,
+      inventoryItemsCount: invItems.length,
+      totalInventoryUnits,
+      referredInvestorsCount: referred.length
+    };
+  }
+
+  // Delete Investor (with liabilities verification, passcode protection, and soft-delete to Recycle Bin)
+  public deleteInvestor(
+    investorId: string,
+    passcode?: string,
+    deletedBy: string = 'مدير النظام'
+  ): { success: boolean; message: string; audit?: InvestorLiabilitiesAudit } {
+    const index = this.investors.findIndex((i) => i.id === investorId);
     if (index === -1) return { success: false, message: 'المستثمر غير موجود' };
 
     const inv = this.investors[index];
+
+    // 1. Passcode verification (strictly match configured admin or reset passcode)
+    const validPasscode = (this.adminPasscode || '2026').trim();
+    const fallbackPasscode = (this.resetPasscode || validPasscode).trim();
+    const input = String(passcode || '').trim();
+
+    if (!input || (input !== validPasscode && input !== fallbackPasscode)) {
+      return {
+        success: false,
+        message: 'كلمة مرور الحذف غير صحيحة. يرجى إدخال رمز الأمان المعتمد للمتابعة.'
+      };
+    }
+
+    // 2. Strict Liabilities Audit: Must be 100% free of liabilities
+    const audit = this.checkInvestorLiabilities(investorId);
+    if (!audit.canDelete) {
+      return {
+        success: false,
+        message: `لا يمكن حذف المستثمر لوجود التزامات وذمم مالية قائمة: ${audit.reasons.join(' | ')}`,
+        audit
+      };
+    }
+
+    // 3. Move to Trash / Recycle Bin
     this.moveToTrash(
       'INVESTOR',
       inv.id,
       inv.name,
-      `حساب مستثمر (${inv.phone}) - رأس المال: ${inv.totalCapitalDeposited.toLocaleString('en-US')} د.ع`,
+      `حساب مستثمر (${inv.phone}) - رأس المال: ${inv.totalCapitalDeposited.toLocaleString('en-US')} د.ع (براءة ذمة تامة)`,
       'المستثمرون والمحافظ',
-      inv,
+      {
+        investor: inv,
+        wallet: this.wallets.find((w) => w.id === inv.walletId || w.ownerId === inv.id)
+      },
       inv.totalCapitalDeposited,
       deletedBy
     );
 
+    // 4. Remove associated empty wallet if present
+    const walletIndex = this.wallets.findIndex((w) => w.id === inv.walletId || w.ownerId === inv.id);
+    if (walletIndex !== -1) {
+      this.wallets.splice(walletIndex, 1);
+    }
+
+    // 5. Remove investor from active list
     this.investors.splice(index, 1);
+
     return {
       success: true,
-      message: `تم نقل المستثمر "${inv.name}" إلى سلة المهملات بنجاح`
+      message: `تم التحقق من براءة الذمة وحذف المستثمر "${inv.name}" ونقله إلى سلة المهملات بنجاح`
     };
   }
 
@@ -2734,10 +2881,22 @@ export class SimulationStore {
         break;
       }
       case 'INVESTOR': {
-        const invData = data;
-        const exists = this.investors.some(i => i.id === invData.id);
-        if (!exists) {
-          this.investors.push(invData);
+        const invData = data?.investor ? data.investor : data;
+        if (invData && invData.id) {
+          const exists = this.investors.some(i => i.id === invData.id);
+          if (!exists) {
+            this.investors.push(invData);
+          }
+        }
+        const walletsToRestore = Array.isArray(data?.wallets)
+          ? data.wallets
+          : data?.wallet
+          ? [data.wallet]
+          : [];
+        for (const w of walletsToRestore) {
+          if (w && w.id && !this.wallets.some(existing => existing.id === w.id)) {
+            this.wallets.push(w);
+          }
         }
         break;
       }
@@ -2862,6 +3021,14 @@ export class SimulationStore {
     return { success: true, message: 'تم تحديث رمز الأمان بنجاح' };
   }
 
+  public setResetPasscode(newPasscode: string): { success: boolean; message: string } {
+    if (!newPasscode || newPasscode.trim().length < 4) {
+      return { success: false, message: 'كلمة مرور التصفير يجب أن تتكون من 4 خانات على الأقل' };
+    }
+    this.resetPasscode = newPasscode.trim();
+    return { success: true, message: 'تم تحديث كلمة مرور تصفير البيانات بنجاح' };
+  }
+
   public setPrivacySettings(passcode: string, autoHideSeconds: number): { success: boolean; message: string } {
     if (!passcode || passcode.trim().length < 4) {
       return { success: false, message: 'رمز المرور يجب أن يتكون من 4 خانات على الأقل' };
@@ -2894,21 +3061,15 @@ export class SimulationStore {
     message: string;
     profile: CompanyReportProfile;
   } {
-    this.companyProfile = {
-      ...this.companyProfile,
-      ...data,
-      companyName: data.companyName !== undefined && data.companyName.trim() ? data.companyName.trim() : this.companyProfile.companyName,
-      companyAddress: data.companyAddress !== undefined && data.companyAddress.trim() ? data.companyAddress.trim() : this.companyProfile.companyAddress,
-      companyPhone: data.companyPhone !== undefined && data.companyPhone.trim() ? data.companyPhone.trim() : this.companyProfile.companyPhone,
-      companyActivity: data.companyActivity !== undefined && data.companyActivity.trim() ? data.companyActivity.trim() : this.companyProfile.companyActivity,
-      managerName: data.managerName !== undefined && data.managerName.trim() ? data.managerName.trim() : this.companyProfile.managerName,
-    };
+    this.companyProfile = normalizeCompanyReportProfile(data, this.companyProfile);
     if (typeof window !== 'undefined') {
       try {
         const cache = JSON.parse(localStorage.getItem('aman_finance_live_cache') || '{}');
         cache.companyProfile = this.companyProfile;
         localStorage.setItem('aman_finance_live_cache', JSON.stringify(cache));
-      } catch {}
+      } catch {
+        // Ignore storage quota errors
+      }
     }
     return {
       success: true,

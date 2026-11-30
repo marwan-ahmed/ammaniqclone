@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { SimulationStore } from '../services/simulation';
 
 test('Installment Contract Creation - Investor filtering, profit margins, and months calculations', async (t) => {
@@ -341,6 +343,74 @@ test('Installment Contract Creation - Investor filtering, profit margins, and mo
     assert.equal(row.unitPriceIQD, 13000000);
     assert.equal(row.totalPriceIQD, 13000000);
     assert.equal(row.totalPriceIQD, row.quantity * row.unitPriceIQD);
+  });
+
+  await t.test('ContractDocumentHubModal unifies invoice preview and print PDF, removes extra footer/cut texts, and updates admin signature', () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/common/ContractDocumentHubModal.tsx'),
+      'utf8'
+    );
+
+    // 1. Removed requested extra texts & barcode
+    assert.equal(src.includes('منظم الوصل :'), false, 'Must remove "منظم الوصل :"');
+    assert.equal(src.includes('سند استلام البضاعة للمشتري'), false, 'Must remove "سند استلام البضاعة للمشتري"');
+    assert.equal(src.includes('الخطأ والسهو مرجوع للطرفين'), false, 'Must remove "الخطأ والسهو مرجوع للطرفين"');
+    assert.equal(src.includes('توقيع وختم الإدارة:'), false, 'Must replace "توقيع وختم الإدارة:"');
+    assert.equal(src.includes('|||| ||||| || ||| ||||'), false, 'Must remove barcode graphic');
+    assert.equal(
+      src.includes('خط القص والفصل (نسخة المشتري بالأعلى / نسخة الإدارة بالأسفل)'),
+      false,
+      'Must remove cut divider label text'
+    );
+
+    const voucherMatch = src.match(/const renderA5InvoiceVoucher[\s\S]*?return \([\s\S]*?\n  \};/);
+    assert.ok(voucherMatch, 'renderA5InvoiceVoucher should exist');
+    const voucherSrc = voucherMatch[0];
+    assert.equal(voucherSrc.includes('عقد بيع بالتقسيط المباشر'), false, 'Must remove "عقد بيع بالتقسيط المباشر" from invoice voucher');
+    assert.equal(voucherSrc.includes('رقم الفاتورة:'), false, 'Must remove duplicate footer "رقم الفاتورة:"');
+    assert.equal(voucherSrc.includes('احمد اياد ابراهيم'), false, 'Must not include manager full name in invoice signature');
+    assert.ok(voucherSrc.includes('>الادارة<'), 'Must show "الادارة" signature');
+    assert.ok(voucherSrc.includes('invoice-header'), 'Must use unified 3-column invoice header');
+    assert.equal(voucherSrc.includes('w-7 h-7 bg-black'), false, 'Must remove black initial square from header');
+
+    // 2. Print iframe CSS includes matching invoice classes & font sizes so PDF matches preview on 1 A4 page
+    const printMatch = src.match(/const handlePrint = \(\) => \{[\s\S]*?iframe\.contentWindow\?\.print\(\);/);
+    assert.ok(printMatch, 'handlePrint should exist');
+    const printCss = printMatch[0];
+    assert.ok(printCss.includes('.invoice-header'), 'Print CSS must style .invoice-header');
+    assert.ok(printCss.includes('.invoice-company-name'), 'Print CSS must style .invoice-company-name');
+    assert.ok(printCss.includes('.invoice-signatures'), 'Print CSS must style .invoice-signatures');
+    assert.ok(printCss.includes('.text-\\\\[9px\\\\]'), 'Print CSS must define Tailwind font-size utilities used in invoice');
+  });
+
+  await t.test('ContractDocumentHubModal renders updated 10-clause contract from Word doc verbatim with RTL formatting', () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/common/ContractDocumentHubModal.tsx'),
+      'utf8'
+    );
+
+    // 1. Heading and RTL structure
+    assert.ok(src.includes('dir="rtl"'), 'Contract container must have dir="rtl" for right-to-left alignment');
+    assert.ok(src.includes('text-right'), 'Contract text must be aligned right');
+    assert.ok(src.includes('بسم الله الرحمن الرحيم'), 'Must include Basmala header');
+    assert.ok(src.includes('((امان للتجارة والبيع بالتقسيط))'), 'Must include exact company trade name in parentheses');
+    assert.ok(src.includes('عقد بيع'), 'Must include contract title');
+
+    // 2. Verbatim 10 clauses from Word document
+    assert.ok(src.includes('باع الطرف الأول للطرف الثاني السلعة التي تم الاتفاق عليها'), 'Clause 1 must exist');
+    assert.ok(src.includes('تم اعتبار المبلغ الاجمالي في البند (1) دين على الطرف الثاني'), 'Clause 2 must exist');
+    assert.ok(src.includes('معاينة تامة مانعة للجهالة الفاحشة'), 'Clause 3 must exist');
+    assert.ok(src.includes('يعتبر الكفيل (الكفيل الضامن) ضامنا للطرف الثاني ومتضامنا معه'), 'Clause 4 must exist');
+    assert.ok(src.includes('يقدم الطرف الثاني ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي'), 'Clause 5 must exist');
+    assert.ok(src.includes('يحق للطرف الاول اللجوء إلى الكفيل وحسب الضمانات المقدمة منه'), 'Clause 6 must exist');
+    assert.ok(src.includes('الطرف الأول غير مسؤول عن أي ضرر يصيب البضاعة بعد تسليمها للطرف الثاني'), 'Clause 7 must exist');
+    assert.ok(src.includes('يتنازل الطرف الاول عن أي ضمانات مالية أو أوراق اعتماد أو أوراق ملكية أراضي'), 'Clause 8 must exist');
+    assert.ok(src.includes('أي مصروفات ورسوم وأتعاب المحامي في حال اقام الطرف الاول دعوة قضائية'), 'Clause 9 must exist');
+    assert.ok(src.includes('يحرر عقد البيع هذا من ثلاث نسخ بيد كل طرف نسخة للعمل بها وقت اللزوم'), 'Clause 10 must exist');
+
+    // 3. Placeholders for license number and phone numbers
+    assert.ok(src.includes('رقم الاجازة'), 'Must include license number placeholder');
+    assert.ok(src.includes('صلاح الدين - سامراء – الضباط / موبايل'), 'Must include office footer with mobile placeholders');
   });
 });
 

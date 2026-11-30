@@ -25,11 +25,27 @@ import {
   Coins,
   Download,
   Share2,
-  Award
+  Award,
+  ChevronRight,
+  ChevronLeft,
+  ChevronsRight,
+  ChevronsLeft,
+  ArrowUpDown
 } from 'lucide-react';
-import { Wallet as WalletType, Investor, LedgerTransaction } from '@/types/finance';
+import { Wallet as WalletType, Investor, LedgerTransaction, InstallmentContract } from '@/types/finance';
 import { DepositReceiptModal, DepositReceiptData } from '@/components/common/DepositReceiptModal';
-import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import {
+  CompanyReportProfile,
+  DEFAULT_COMPANY_REPORT_PROFILE,
+  escapeReportHtml,
+  generateReportKpisHtml,
+  generateReportPrintFooterHtml,
+  generateReportPrintHeaderHtml,
+  generateReportPrintStyles,
+  resolveCompanyReportProfile
+} from '@/utils/printReportHeader';
+import { aggregateInvestorPortfolioCustomers } from '@/utils/investorPortfolioCustomers';
+import { formatDepositReceiptNo, getDepositReceiptNumber, resolveTransactionVoucherNo } from '@/utils/receiptNumbering';
 
 export const formatIQD = (amount: number | string): string => {
   if (amount === undefined || amount === null || amount === '') return '0';
@@ -48,12 +64,14 @@ interface InvestorStatementModalProps {
   allTransactions: LedgerTransaction[];
   investorsList?: Investor[];
   walletsList?: WalletType[];
+  contracts?: InstallmentContract[];
   companyProfile?: CompanyReportProfile;
   store?: any;
 }
 
-type StatementViewMode = 'GENERAL_WITHDRAWALS' | 'DETAILED_LEDGER' | 'REFERRAL_COMMISSIONS';
-type TxFilterType = 'ALL' | 'DEPOSIT' | 'WITHDRAWAL' | 'PURCHASE_INVENTORY' | 'PAYMENT_RECEIVED' | 'REFERRAL_COMMISSION' | 'EXPENSE';
+type StatementViewMode = 'GENERAL_WITHDRAWALS' | 'DETAILED_LEDGER' | 'REFERRAL_COMMISSIONS' | 'PORTFOLIO_CUSTOMERS';
+type TxFilterType = 'ALL' | 'DEPOSIT' | 'WITHDRAWAL' | 'PURCHASE_INVENTORY' | 'ISSUE_INSTALLMENT' | 'PAYMENT_RECEIVED' | 'REFERRAL_COMMISSION' | 'EXPENSE';
+export type DetailedLedgerSortMode = 'CHRONO_ASC' | 'CHRONO_DESC' | 'AMOUNT_DESC' | 'AMOUNT_ASC' | 'ALPHA_ASC' | 'ALPHA_DESC';
 
 export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   isOpen,
@@ -63,23 +81,14 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   allTransactions,
   investorsList = [],
   walletsList = [],
+  contracts = [],
   companyProfile,
   store
 }) => {
   const profile: CompanyReportProfile = useMemo(() => {
-    if (companyProfile) return companyProfile;
-    if (store?.companyProfile) return store.companyProfile;
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('aman_finance_live_cache');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.companyProfile) return parsed.companyProfile;
-        }
-      } catch {}
-    }
-    return DEFAULT_COMPANY_REPORT_PROFILE;
-  }, [companyProfile, store?.companyProfile]);
+    if (!isOpen) return DEFAULT_COMPANY_REPORT_PROFILE;
+    return resolveCompanyReportProfile(companyProfile, store?.companyProfile);
+  }, [companyProfile, store?.companyProfile, isOpen]);
 
   // Current date helpers for defaults
   const todayStr = useMemo(() => {
@@ -88,15 +97,19 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   }, []);
 
   // Multi-Investor Selection State
-  const [selectedInvestorId, setSelectedInvestorId] = useState<string>(investor?.id || 'ALL');
+  const [selectedInvestorId, setSelectedInvestorId] = useState<string>(
+    investor?.id || (wallet && investorsList.length === 0 ? (wallet.ownerId || wallet.id) : 'ALL')
+  );
 
   useEffect(() => {
     if (investor?.id) {
       setSelectedInvestorId(investor.id);
+    } else if (wallet && investorsList.length === 0) {
+      setSelectedInvestorId(wallet.ownerId || wallet.id);
     } else {
       setSelectedInvestorId('ALL');
     }
-  }, [investor]);
+  }, [investor, wallet, investorsList.length]);
 
   // Statement Mode: Default to General Withdrawals statement with (الرصيد السابق - المسحوب - المتبقي)
   const [statementViewMode, setStatementViewMode] = useState<StatementViewMode>('GENERAL_WITHDRAWALS');
@@ -107,6 +120,18 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   const [txTypeFilter, setTxTypeFilter] = useState<TxFilterType>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [customerSortBy, setCustomerSortBy] = useState<'name' | 'amount'>('amount');
+  const [customerSortDir, setCustomerSortDir] = useState<'asc' | 'desc'>('desc');
+
+  // Detailed Ledger Pagination & Sorting
+  const [detailedLedgerSortMode, setDetailedLedgerSortMode] = useState<DetailedLedgerSortMode>('CHRONO_ASC');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+
+  // Reset page to 1 whenever filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [txTypeFilter, searchQuery, startDate, endDate, selectedInvestorId, detailedLedgerSortMode, pageSize]);
 
   // Deposit Receipt Modal State for Re-printing from Statement
   const [viewingDepositReceipt, setViewingDepositReceipt] = useState<DepositReceiptData | null>(null);
@@ -115,18 +140,20 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
     const targetWallet = walletsList.find((w) => w.id === tx.toWalletId) || effectiveWallet;
     const inv = investorsList.find((i) => i.id === tx.investorId || i.walletId === tx.toWalletId) || effectiveInvestor;
 
+    const receiptNo = getDepositReceiptNumber(tx, allTransactions, store?.numberingResetEpoch);
+
     const receiptData: DepositReceiptData = {
-      referenceNo: tx.referenceNo || `DEP-${tx.date.replace(/-/g, '')}-${tx.id.slice(-4)}`,
+      referenceNo: receiptNo,
       date: tx.date,
       time: '12:00:00 م',
       walletId: tx.toWalletId,
       walletName: tx.toWalletName || targetWallet?.ownerName || ownerName,
       ownerType: targetWallet?.ownerType || 'INVESTOR',
       investorName: inv?.name || tx.investorName || ownerName,
-      depositorName: inv?.name || tx.investorName || (targetWallet?.ownerType === 'INVESTOR' ? targetWallet?.ownerName : 'إدارة شركة أمان (تغذية رأس المال)'),
+      depositorName: inv?.name || tx.investorName || (targetWallet?.ownerType === 'INVESTOR' ? targetWallet?.ownerName : `إدارة ${profile.companyName} (تغذية رأس المال)`),
       amountIQD: tx.amountIQD,
       notes: tx.description,
-      paymentMethod: 'نقداً (صندوق كاش)',
+      paymentMethod: 'نقداً',
       recordedBy: 'قسم الحسابات والمالية'
     };
     setViewingDepositReceipt(receiptData);
@@ -155,33 +182,88 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   const ownerPhone = effectiveInvestor?.phone || '—';
   const ownerAddress = effectiveInvestor?.address || 'سامراء';
 
+  // Resolve contracts list (prop -> store -> localStorage cache) so both financing ledger & portfolio customers work everywhere
+  const effectiveContracts: InstallmentContract[] = useMemo(() => {
+    if (contracts && contracts.length > 0) return contracts;
+    if (store?.contracts && Array.isArray(store.contracts)) return store.contracts;
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('aman_finance_live_cache');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed.contracts)) return parsed.contracts;
+        }
+      } catch {}
+    }
+    return [];
+  }, [contracts, store?.contracts]);
+
   // 1. Filter all raw transactions for effective target
   const rawTargetTransactions = useMemo(() => {
+    let baseTxs: LedgerTransaction[] = [];
+
     if (isAllInvestors) {
       // All transactions related to investors
-      return allTransactions.filter((tx) => {
+      baseTxs = allTransactions.filter((tx) => {
         return (
           !!tx.investorId ||
           tx.type === 'PROFIT_DISTRIBUTION' ||
           tx.type === 'PURCHASE_INVENTORY' ||
+          tx.type === 'ISSUE_INSTALLMENT' ||
           tx.type === 'INVESTOR_WITHDRAWAL' ||
           tx.type === 'DEPOSIT' ||
           tx.type === 'PAYMENT_RECEIVED' ||
           tx.type === 'REFERRAL_COMMISSION'
         );
       });
+    } else if (effectiveWallet || effectiveInvestor) {
+      baseTxs = allTransactions.filter((tx) => {
+        const matchWallet =
+          (effectiveWallet && (tx.fromWalletId === effectiveWallet.id || tx.toWalletId === effectiveWallet.id)) ||
+          (effectiveWallet?.ownerType === 'INVESTOR' && tx.investorId === effectiveWallet.ownerId);
+        const matchInvestor = effectiveInvestor ? tx.investorId === effectiveInvestor.id : false;
+        return matchWallet || matchInvestor;
+      });
     }
 
-    if (!effectiveWallet && !effectiveInvestor) return [];
-
-    return allTransactions.filter((tx) => {
-      const matchWallet =
-        (effectiveWallet && (tx.fromWalletId === effectiveWallet.id || tx.toWalletId === effectiveWallet.id)) ||
-        (effectiveWallet?.ownerType === 'INVESTOR' && tx.investorId === effectiveWallet.ownerId);
-      const matchInvestor = effectiveInvestor ? tx.investorId === effectiveInvestor.id : false;
-      return matchWallet || matchInvestor;
+    // Include customer financing contracts for this investor if not already registered as a financing transaction
+    const relevantContracts = effectiveContracts.filter((c) => {
+      if (isAllInvestors) return true;
+      return (
+        c.investorId === effectiveInvestor?.id ||
+        (effectiveWallet && (c.investorId === effectiveWallet.id || c.investorId === effectiveWallet.ownerId))
+      );
     });
-  }, [isAllInvestors, allTransactions, effectiveWallet, effectiveInvestor]);
+
+    const syntheticContractTxs: LedgerTransaction[] = [];
+    for (const c of relevantContracts) {
+      const alreadyExists = baseTxs.some(
+        (t) =>
+          t.id === `tx-contract-${c.id}` ||
+          (t.type === 'ISSUE_INSTALLMENT' && !t.id.startsWith('tx-dp-') && t.referenceNo === c.contractNumber)
+      );
+      if (!alreadyExists) {
+        syntheticContractTxs.push({
+          id: `tx-contract-${c.id}`,
+          referenceNo: String(c.contractNumber || c.invoiceNumber || '1'),
+          date: c.startDate || (c.createdAt ? c.createdAt.split('T')[0] : '2026-01-01'),
+          type: 'ISSUE_INSTALLMENT',
+          investorId: c.investorId,
+          investorName: c.investorName,
+          borrowerId: c.borrowerId,
+          borrowerName: c.borrowerName,
+          fromWalletId: c.investorId || 'wallet-investor',
+          fromWalletName: `صندوق المستثمر ${c.investorName || ''}`,
+          toWalletId: 'wallet-borrower',
+          toWalletName: `الزبون: ${c.borrowerName || ''}`,
+          amountIQD: c.totalSalePriceIQD || c.financedAmountIQD,
+          description: `تمويل عقد تقسيط رقم #${c.contractNumber || ''} للزبون "${c.borrowerName || ''}" - مادة "${c.inventoryItemName || 'بضاعة'}" (عدد ${c.quantity || 1})`
+        });
+      }
+    }
+
+    return [...baseTxs, ...syntheticContractTxs];
+  }, [isAllInvestors, allTransactions, effectiveContracts, effectiveWallet, effectiveInvestor]);
 
   // 2. Compute General Withdrawals / Outflows Statement with (الرصيد السابق - المبلغ المسحوب - الرصيد المتبقي)
   const generalWithdrawalRows = useMemo(() => {
@@ -218,6 +300,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
       );
       let runningBalance = 0;
       for (const tx of sortedChronological) {
+        if (tx.type === 'ISSUE_INSTALLMENT') continue;
         const isIncoming =
           tx.toWalletId === effectiveWallet.id &&
           (tx.type === 'DEPOSIT' || tx.type === 'PAYMENT_RECEIVED' || tx.type === 'REVENUE');
@@ -240,6 +323,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
 
           const isPurchase = tx.type === 'PURCHASE_INVENTORY';
           const isProfitDist = tx.type === 'PROFIT_DISTRIBUTION' || tx.description?.includes('أرباح');
+          const cleanRef = resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch);
 
           rows.push({
             id: tx.id,
@@ -250,9 +334,9 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
             remainingBalance: remBal,
             date: tx.date,
             description: tx.description || (isPurchase ? 'شراء مواد وبضائع بالمخزن' : 'سحب نقدي من الصندوق'),
-            notes: tx.referenceNo ? `سند: ${tx.referenceNo}` : '—',
+            notes: `سند: ${cleanRef}`,
             type: tx.type,
-            referenceNo: tx.referenceNo || '',
+            referenceNo: cleanRef,
             isPurchase,
             isProfitDist
           });
@@ -275,6 +359,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
 
         let runningBalance = 0;
         for (const tx of investorTxs) {
+          if (tx.type === 'ISSUE_INSTALLMENT') continue;
           const isIncoming =
             tx.toWalletId === invWallet.id &&
             (tx.type === 'DEPOSIT' || tx.type === 'PAYMENT_RECEIVED' || tx.type === 'REVENUE');
@@ -297,6 +382,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
 
             const isPurchase = tx.type === 'PURCHASE_INVENTORY';
             const isProfitDist = tx.type === 'PROFIT_DISTRIBUTION' || tx.description?.includes('أرباح');
+            const cleanRef = resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch);
 
             rows.push({
               id: tx.id,
@@ -307,9 +393,9 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
               remainingBalance: remBal,
               date: tx.date,
               description: tx.description || (isPurchase ? 'شراء مواد وبضائع بالمخزن' : 'سحب نقدي من الصندوق'),
-              notes: tx.referenceNo ? `سند: ${tx.referenceNo}` : '—',
+              notes: `سند: ${cleanRef}`,
               type: tx.type,
-              referenceNo: tx.referenceNo || '',
+              referenceNo: cleanRef,
               isPurchase,
               isProfitDist
             });
@@ -358,58 +444,147 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
     return generalWithdrawalRows.reduce((sum, r) => sum + r.withdrawnAmount, 0);
   }, [generalWithdrawalRows]);
 
-  // 3. Filter for Detailed Ledger
+  // 3. Filter & Sort for Detailed Ledger
   const filteredTransactions = useMemo(() => {
-    return rawTargetTransactions
-      .filter((tx) => {
-        // Date range filtering
-        if (startDate && tx.date < startDate) return false;
-        if (endDate && tx.date > endDate) return false;
+    const filtered = rawTargetTransactions.filter((tx) => {
+      // Date range filtering
+      if (startDate && tx.date < startDate) return false;
+      if (endDate && tx.date > endDate) return false;
 
-        // Transaction type filtering
-        if (txTypeFilter !== 'ALL') {
-          if (txTypeFilter === 'WITHDRAWAL') {
-            const isWithdrawal =
-              tx.type === 'PROFIT_DISTRIBUTION' ||
-              tx.type === 'INVESTOR_WITHDRAWAL' ||
-              tx.type === 'WITHDRAWAL' ||
-              tx.type === 'EXPENSE' ||
-              tx.description?.includes('سحب');
-            if (!isWithdrawal) return false;
-          } else if (txTypeFilter === 'DEPOSIT') {
-            if (tx.type !== 'DEPOSIT') return false;
-          } else if (txTypeFilter === 'PURCHASE_INVENTORY') {
-            if (tx.type !== 'PURCHASE_INVENTORY') return false;
-          } else if (txTypeFilter === 'PAYMENT_RECEIVED') {
-            if (tx.type !== 'PAYMENT_RECEIVED') return false;
-          } else if (txTypeFilter === 'REFERRAL_COMMISSION') {
-            if (tx.type !== 'REFERRAL_COMMISSION' && !tx.description?.includes('عمولة إحالة')) return false;
-          } else if (txTypeFilter === 'EXPENSE') {
-            if (tx.type !== 'EXPENSE') return false;
-          } else if (tx.type !== txTypeFilter) {
-            return false;
-          }
+      // Transaction type filtering
+      if (txTypeFilter !== 'ALL') {
+        if (txTypeFilter === 'WITHDRAWAL') {
+          const isWithdrawal =
+            tx.type === 'PROFIT_DISTRIBUTION' ||
+            tx.type === 'INVESTOR_WITHDRAWAL' ||
+            tx.type === 'WITHDRAWAL' ||
+            tx.type === 'EXPENSE' ||
+            tx.description?.includes('سحب');
+          if (!isWithdrawal) return false;
+        } else if (txTypeFilter === 'DEPOSIT') {
+          if (tx.type !== 'DEPOSIT') return false;
+        } else if (txTypeFilter === 'PURCHASE_INVENTORY') {
+          if (tx.type !== 'PURCHASE_INVENTORY') return false;
+        } else if (txTypeFilter === 'ISSUE_INSTALLMENT') {
+          if (tx.type !== 'ISSUE_INSTALLMENT' && !tx.description?.includes('عقد تقسيط') && !tx.description?.includes('تمويل')) return false;
+        } else if (txTypeFilter === 'PAYMENT_RECEIVED') {
+          if (tx.type !== 'PAYMENT_RECEIVED') return false;
+        } else if (txTypeFilter === 'REFERRAL_COMMISSION') {
+          if (tx.type !== 'REFERRAL_COMMISSION' && !tx.description?.includes('عمولة إحالة')) return false;
+        } else if (txTypeFilter === 'EXPENSE') {
+          if (tx.type !== 'EXPENSE') return false;
+        } else if (tx.type !== txTypeFilter) {
+          return false;
+        }
+      }
+
+      // Search text filtering
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const vNo = resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch);
+        const match =
+          vNo.toLowerCase().includes(q) ||
+          tx.referenceNo?.toLowerCase().includes(q) ||
+          tx.description?.toLowerCase().includes(q) ||
+          tx.borrowerName?.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+
+      return true;
+    });
+
+    // Helper: lifecycle order weight for events on the same day:
+    // Deposit (1) -> Purchase Inventory (2) -> Customer Financing (3) -> Payment/Installment (4) -> Withdrawal (5) -> Referral (6) -> Other (7)
+    const getLifecycleWeight = (type: string, desc: string) => {
+      if (type === 'DEPOSIT') return 1;
+      if (type === 'PURCHASE_INVENTORY') return 2;
+      if (type === 'ISSUE_INSTALLMENT' || desc?.includes('تمويل')) return 3;
+      if (type === 'PAYMENT_RECEIVED') return 4;
+      if (type === 'PROFIT_DISTRIBUTION' || type === 'INVESTOR_WITHDRAWAL' || type === 'WITHDRAWAL' || desc?.includes('سحب')) return 5;
+      if (type === 'REFERRAL_COMMISSION') return 6;
+      return 7;
+    };
+
+    const getNumericVoucher = (tx: LedgerTransaction): number => {
+      const n = parseInt(resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch), 10);
+      return isNaN(n) ? 0 : n;
+    };
+
+    return filtered.sort((a, b) => {
+      if (detailedLedgerSortMode === 'CHRONO_ASC') {
+        // Natural registration lifecycle sequence (Deposit -> Purchase -> Financing -> Repayment...)
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+        const weightA = getLifecycleWeight(a.type, a.description);
+        const weightB = getLifecycleWeight(b.type, b.description);
+        if (weightA !== weightB) return weightA - weightB;
+
+        if (a.type === 'DEPOSIT' && b.type === 'DEPOSIT') {
+          const aFounding = a.description?.includes('تأسيسي') ? 0 : 1;
+          const bFounding = b.description?.includes('تأسيسي') ? 0 : 1;
+          if (aFounding !== bFounding) return aFounding - bFounding;
         }
 
-        // Search text filtering
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase().trim();
-          const match =
-            tx.referenceNo?.toLowerCase().includes(q) ||
-            tx.description?.toLowerCase().includes(q) ||
-            tx.fromWalletName?.toLowerCase().includes(q) ||
-            tx.toWalletName?.toLowerCase().includes(q);
-          if (!match) return false;
+        const vDiff = getNumericVoucher(a) - getNumericVoucher(b);
+        if (vDiff !== 0) return vDiff;
+
+        return (a.id || '').localeCompare(b.id || '');
+      }
+
+      if (detailedLedgerSortMode === 'CHRONO_DESC') {
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+        const weightA = getLifecycleWeight(a.type, a.description);
+        const weightB = getLifecycleWeight(b.type, b.description);
+        if (weightA !== weightB) return weightB - weightA;
+
+        if (a.type === 'DEPOSIT' && b.type === 'DEPOSIT') {
+          const aFounding = a.description?.includes('تأسيسي') ? 0 : 1;
+          const bFounding = b.description?.includes('تأسيسي') ? 0 : 1;
+          if (aFounding !== bFounding) return bFounding - aFounding;
         }
 
-        return true;
-      })
-      .sort((a, b) => {
-        const timeA = new Date(a.date).getTime();
-        const timeB = new Date(b.date).getTime();
-        return sortOrder === 'desc' ? timeB - timeA : timeA - timeB;
-      });
-  }, [rawTargetTransactions, startDate, endDate, txTypeFilter, searchQuery, sortOrder]);
+        const vDiff = getNumericVoucher(b) - getNumericVoucher(a);
+        if (vDiff !== 0) return vDiff;
+
+        return (b.id || '').localeCompare(a.id || '');
+      }
+
+      if (detailedLedgerSortMode === 'AMOUNT_DESC') {
+        const diff = b.amountIQD - a.amountIQD;
+        if (diff !== 0) return diff;
+        return (b.date || '').localeCompare(a.date || '');
+      }
+
+      if (detailedLedgerSortMode === 'AMOUNT_ASC') {
+        const diff = a.amountIQD - b.amountIQD;
+        if (diff !== 0) return diff;
+        return (a.date || '').localeCompare(b.date || '');
+      }
+
+      if (detailedLedgerSortMode === 'ALPHA_ASC') {
+        return (a.description || '').localeCompare(b.description || '', 'ar');
+      }
+
+      if (detailedLedgerSortMode === 'ALPHA_DESC') {
+        return (b.description || '').localeCompare(a.description || '', 'ar');
+      }
+
+      return 0;
+    });
+  }, [rawTargetTransactions, allTransactions, store?.numberingResetEpoch, startDate, endDate, txTypeFilter, searchQuery, detailedLedgerSortMode]);
+
+  // Pagination Slice
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
+  const startIndex = (currentPage - 1) * pageSize;
+  const endIndex = startIndex + pageSize;
+  const paginatedTransactions = useMemo(() => {
+    return filteredTransactions.slice(startIndex, endIndex);
+  }, [filteredTransactions, startIndex, endIndex]);
 
   // 4. Range-specific Financial Summaries
   const periodDeposits = useMemo(() => {
@@ -519,6 +694,21 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
     return periodDeposits + periodInstallments - (periodWithdrawals + periodPurchases);
   }, [periodDeposits, periodInstallments, periodWithdrawals, periodPurchases]);
 
+  // 5. Customers who purchased from this investor's portfolio
+  const portfolioCustomers = useMemo(() => {
+    return aggregateInvestorPortfolioCustomers(effectiveContracts, selectedInvestorId, {
+      startDate,
+      endDate,
+      searchQuery,
+      sortBy: customerSortBy,
+      sortDir: customerSortDir
+    });
+  }, [effectiveContracts, selectedInvestorId, startDate, endDate, searchQuery, customerSortBy, customerSortDir]);
+
+  const totalPortfolioCustomersAmount = useMemo(() => {
+    return portfolioCustomers.reduce((sum, c) => sum + c.totalAmount, 0);
+  }, [portfolioCustomers]);
+
   // Quick Preset Handlers
   const handleSetPreset = (preset: 'ALL' | 'THIS_MONTH' | 'LAST_3_MONTHS' | 'H1_2026' | 'THIS_YEAR') => {
     const now = new Date();
@@ -550,11 +740,14 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   const handleExportExcel = () => {
     const isGeneralMode = statementViewMode === 'GENERAL_WITHDRAWALS';
     const isReferralMode = statementViewMode === 'REFERRAL_COMMISSIONS';
+    const isCustomersMode = statementViewMode === 'PORTFOLIO_CUSTOMERS';
 
     const title = isGeneralMode
       ? 'كشف حركات ومسحوبات المستثمر'
       : isReferralMode
       ? 'كشف أرباح وعمولات الإحالة'
+      : isCustomersMode
+      ? 'كشف زبائن ومبيعات محفظة المستثمر'
       : 'كشف حساب مالي تفصيلي';
 
     let tableHeadersHtml = '';
@@ -602,7 +795,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
         <tr>
           <td>${i + 1}</td>
           <td>${tx.date}</td>
-          <td>${tx.referenceNo || '—'}</td>
+          <td>${resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch)}</td>
           <td>${tx.investorName || 'مستثمر محال'}</td>
           <td>${tx.borrowerName || 'عقد تقسيط'}</td>
           <td>${tx.description}</td>
@@ -610,6 +803,31 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
           <td class="number" style="color: #7c3aed;">+${formatIQD(tx.amountIQD)} د.ع</td>
         </tr>
       `).join('');
+    } else if (isCustomersMode) {
+      tableHeadersHtml = `
+        <tr>
+          <th style="width: 45px; text-align: center;">ت</th>
+          <th>اسم الزبون</th>
+          <th style="text-align: left;">المبلغ (د.ع)</th>
+          <th style="text-align: center;">عدد العقود</th>
+          <th>المواد المشتراة</th>
+        </tr>
+      `;
+      tableRowsHtml = portfolioCustomers.map((c, i) => `
+        <tr>
+          <td style="text-align: center;">${i + 1}</td>
+          <td>${c.borrowerName}</td>
+          <td class="number" style="color: #059669;">${formatIQD(c.totalAmount)} د.ع</td>
+          <td style="text-align: center;">${c.contractsCount}</td>
+          <td>${c.itemsSummary || '—'}</td>
+        </tr>
+      `).join('') + `
+        <tr style="background-color: #f1f5f9; font-weight: bold;">
+          <td colspan="2" style="text-align: right;">الإجمالي الكلي لمبيعات محفظة المستثمر (${portfolioCustomers.length} زبون)</td>
+          <td class="number" style="color: #059669;">${formatIQD(totalPortfolioCustomersAmount)} د.ع</td>
+          <td colspan="2"></td>
+        </tr>
+      `;
     } else {
       tableHeadersHtml = `
         <tr>
@@ -618,8 +836,6 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
           <th>رقم السند</th>
           <th>نوع الحركة</th>
           <th>البيان والتفاصيل المحاسبية</th>
-          <th>من محفظة</th>
-          <th>إلى محفظة</th>
           <th>المبلغ (د.ع)</th>
         </tr>
       `;
@@ -629,15 +845,29 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
           tx.type === 'DEPOSIT' ||
           tx.type === 'PAYMENT_RECEIVED' ||
           tx.type === 'REFERRAL_COMMISSION';
+        const txTypeName =
+          tx.type === 'DEPOSIT'
+            ? 'إيداع رأس مال'
+            : tx.type === 'PURCHASE_INVENTORY'
+            ? 'شراء مواد بالمخزن'
+            : tx.type === 'ISSUE_INSTALLMENT'
+            ? 'تمويل زبون (عقد تقسيط)'
+            : tx.type === 'PAYMENT_RECEIVED'
+            ? 'سداد قسط واستلام أرباح'
+            : tx.type === 'REFERRAL_COMMISSION'
+            ? 'عمولة إحالة واستقطاب'
+            : tx.type === 'PROFIT_DISTRIBUTION' || tx.type === 'INVESTOR_WITHDRAWAL' || tx.type === 'WITHDRAWAL'
+            ? 'سحب أرباح / نقدي'
+            : tx.type === 'EXPENSE'
+            ? 'مصروف'
+            : tx.type;
         return `
           <tr>
             <td>${i + 1}</td>
             <td>${tx.date}</td>
-            <td>${tx.referenceNo || '—'}</td>
-            <td>${tx.type}</td>
+            <td>${resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch)}</td>
+            <td>${txTypeName}</td>
             <td>${tx.description}</td>
-            <td>${tx.fromWalletName}</td>
-            <td>${tx.toWalletName}</td>
             <td class="number" style="color: ${isIncoming ? '#059669' : '#dc2626'};">
               ${isIncoming ? '+' : '-'}${formatIQD(tx.amountIQD)} د.ع
             </td>
@@ -662,9 +892,19 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
       </head>
       <body>
         <div class="header-box">
-          <h2>نظام أمان للتقسيط والاستثمار المالي - سامراء</h2>
-          <h3>${title} - ${ownerName}</h3>
-          <p>الفترة: ${startDate || 'البداية'} إلى ${endDate || 'اليوم'}</p>
+          <h2>${escapeReportHtml(profile.companyName)}${profile.companyAddress ? ` - ${escapeReportHtml(profile.companyAddress)}` : ''}</h2>
+          ${
+            profile.companyActivity || profile.companyPhone
+              ? `<p style="margin: 4px 0;">${[
+                  profile.companyActivity ? escapeReportHtml(profile.companyActivity) : '',
+                  profile.companyPhone ? `هاتف الإدارة: ${escapeReportHtml(profile.companyPhone)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ')}</p>`
+              : ''
+          }
+          <h3>${escapeReportHtml(title)} - ${escapeReportHtml(ownerName)}</h3>
+          <p>الفترة: ${escapeReportHtml(startDate || 'البداية')} إلى ${escapeReportHtml(endDate || 'اليوم')}</p>
         </div>
 
         <table>
@@ -683,7 +923,14 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `كشف_حساب_${ownerName}_${new Date().toISOString().split('T')[0]}.xls`);
+    const downloadFileName = isCustomersMode
+      ? `زبائن_محفظة_${ownerName}_${new Date().toISOString().split('T')[0]}.xls`
+      : isGeneralMode
+      ? `كشف_مسحوبات_${ownerName}_${new Date().toISOString().split('T')[0]}.xls`
+      : isReferralMode
+      ? `كشف_عمولات_إحالة_${ownerName}_${new Date().toISOString().split('T')[0]}.xls`
+      : `كشف_حساب_${ownerName}_${new Date().toISOString().split('T')[0]}.xls`;
+    link.setAttribute('download', downloadFileName);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -713,30 +960,79 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
       return;
     }
 
-    const currentDateFormatted = new Date().toLocaleString('ar-IQ-u-nu-latn', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
+    const now = new Date();
+    const currentDateFormatted = `${now.toLocaleDateString('en-GB')} • ${now.toLocaleTimeString('ar-IQ-u-nu-latn', {
       hour: '2-digit',
       minute: '2-digit'
-    });
+    })}`;
 
     const isGeneralMode = statementViewMode === 'GENERAL_WITHDRAWALS';
     const isReferralMode = statementViewMode === 'REFERRAL_COMMISSIONS';
+    const isCustomersMode = statementViewMode === 'PORTFOLIO_CUSTOMERS';
+
+    const reportTitle = isGeneralMode
+      ? 'كشف الحركات العامة والمسحوبات'
+      : isReferralMode
+      ? 'كشف أرباح وعمولات الإحالة'
+      : isCustomersMode
+      ? 'كشف زبائن المحفظة والمبيعات'
+      : 'الكشف المالي التفصيلي (كافة القيود)';
+
+    const reportMetaCount = isGeneralMode
+      ? { label: 'عدد الحركات', value: String(generalWithdrawalRows.length) }
+      : isReferralMode
+      ? { label: 'عدد العمولات', value: String(referralCommissionRows.length) }
+      : isCustomersMode
+      ? { label: 'عدد الزبائن', value: String(portfolioCustomers.length) }
+      : { label: 'عدد القيود', value: String(filteredTransactions.length) };
+
+    const totalPortfolioContractsCount = portfolioCustomers.reduce((sum, c) => sum + c.contractsCount, 0);
+
+    const kpisHtml = isGeneralMode
+      ? generateReportKpisHtml([
+          { title: 'عدد حركات السحب', value: String(generalWithdrawalRows.length), color: 'blue' },
+          { title: 'إجمالي المبالغ المسحوبة', value: `${formatIQD(totalGeneralWithdrawnInView)} د.ع`, color: 'amber' },
+          { title: 'إجمالي الإيداعات بالفترة', value: `${formatIQD(periodDeposits)} د.ع`, color: 'emerald' },
+          { title: 'صافي تدفق الفترة', value: `${formatIQD(netPeriodFlow)} د.ع`, color: 'purple' }
+        ])
+      : isReferralMode
+      ? generateReportKpisHtml([
+          { title: 'عدد قيود العمولة', value: String(referralCommissionRows.length), color: 'blue' },
+          { title: 'أرباح المحفظة المباشرة', value: `${formatIQD(periodInvestorProfits)} د.ع`, color: 'slate' },
+          { title: 'عمولات الإحالة المكتسبة', value: `${formatIQD(totalReferralCommissionsInView)} د.ع`, color: 'purple' },
+          { title: 'إجمالي العائد الموحد', value: `${formatIQD(periodInvestorProfits + totalReferralCommissionsInView)} د.ع`, color: 'emerald' }
+        ])
+      : isCustomersMode
+      ? generateReportKpisHtml([
+          { title: 'إجمالي عدد الزبائن', value: `${portfolioCustomers.length} زبون`, color: 'blue' },
+          { title: 'إجمالي عدد العقود', value: `${totalPortfolioContractsCount} عقد`, color: 'slate' },
+          { title: 'إجمالي مبيعات المحفظة', value: `${formatIQD(totalPortfolioCustomersAmount)} د.ع`, color: 'emerald' },
+          {
+            title: 'متوسط الشراء لكل زبون',
+            value: `${formatIQD(portfolioCustomers.length > 0 ? Math.round(totalPortfolioCustomersAmount / portfolioCustomers.length) : 0)} د.ع`,
+            color: 'purple'
+          }
+        ])
+      : generateReportKpisHtml([
+          { title: 'عدد القيود بالكشف', value: String(filteredTransactions.length), color: 'blue' },
+          { title: 'إجمالي الإيداعات', value: `${formatIQD(periodDeposits)} د.ع`, color: 'emerald' },
+          { title: 'الأقساط المحصّلة', value: `${formatIQD(periodInstallments)} د.ع`, color: 'purple' },
+          { title: 'المسحوبات والمشتريات', value: `${formatIQD(periodWithdrawals + periodPurchases)} د.ع`, color: 'amber' }
+        ]);
 
     const tableContentHtml = isGeneralMode
       ? `
         <table class="ledger-table">
           <thead>
             <tr>
-              <th style="width: 25px;">ت</th>
-              <th style="width: 120px;">اسم المستثمر</th>
-              <th style="width: 100px;">الرصيد السابق</th>
-              <th style="width: 110px;">المبلغ المسحوب</th>
-              <th style="width: 100px;">الرصيد المتبقي</th>
-              <th style="width: 80px;">التاريخ</th>
+              <th class="text-center" style="width: 34px;">ت</th>
+              <th>اسم المستثمر</th>
+              <th class="text-center">الرصيد السابق</th>
+              <th class="text-center">المبلغ المسحوب</th>
+              <th class="text-center">الرصيد المتبقي</th>
+              <th class="text-center">التاريخ</th>
               <th>البيان</th>
-              <th style="width: 90px;">الملاحظات</th>
+              <th class="text-center">الملاحظات</th>
             </tr>
           </thead>
           <tbody>
@@ -745,15 +1041,15 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                 ? generalWithdrawalRows
                     .map(
                       (r, idx) => `
-                <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px; text-align: right;">
-                  <td style="padding: 7px 5px; text-align: center; color: #64748b; font-weight: bold;">${idx + 1}</td>
-                  <td style="padding: 7px 5px; font-weight: bold; color: #0f172a;">${r.investorName}</td>
-                  <td style="padding: 7px 5px; font-family: monospace; text-align: center; color: #475569; direction: ltr;">${formatIQD(r.previousBalance)} د.ع</td>
-                  <td style="padding: 7px 5px; font-family: monospace; font-weight: bold; text-align: center; color: #dc2626; direction: ltr;">-${formatIQD(r.withdrawnAmount)} د.ع</td>
-                  <td style="padding: 7px 5px; font-family: monospace; font-weight: bold; text-align: center; color: #059669; direction: ltr;">${formatIQD(r.remainingBalance)} د.ع</td>
-                  <td style="padding: 7px 5px; font-family: monospace; direction: ltr; text-align: center;">${r.date}</td>
-                  <td style="padding: 7px 5px; color: #334155; line-height: 1.4;">${r.description}</td>
-                  <td style="padding: 7px 5px; color: #64748b; font-size: 10px;">${r.notes}</td>
+                <tr>
+                  <td class="text-center nowrap" style="color: #64748b; font-weight: bold;">${idx + 1}</td>
+                  <td class="nowrap" style="font-weight: bold; color: #0f172a;">${escapeReportHtml(r.investorName)}</td>
+                  <td class="amount-cell" style="color: #475569;">${formatIQD(r.previousBalance)} د.ع</td>
+                  <td class="amount-cell" style="color: #dc2626;">-${formatIQD(r.withdrawnAmount)} د.ع</td>
+                  <td class="amount-cell" style="color: #059669;">${formatIQD(r.remainingBalance)} د.ع</td>
+                  <td class="mono-cell">${escapeReportHtml(r.date)}</td>
+                  <td style="color: #334155; line-height: 1.45;">${escapeReportHtml(r.description)}</td>
+                  <td class="text-center nowrap" style="color: #64748b; font-size: 8.5pt;">${escapeReportHtml(r.notes)}</td>
                 </tr>
               `
                     )
@@ -768,13 +1064,13 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
         <table class="ledger-table">
           <thead>
             <tr>
-              <th style="width: 25px; text-align: center;">ت</th>
-              <th style="width: 75px; text-align: center;">التاريخ</th>
-              <th style="width: 95px; text-align: center;">رقم السند</th>
-              <th style="width: 120px;">المستثمر المحال</th>
-              <th style="width: 120px;">الزبون / العقد</th>
+              <th class="text-center" style="width: 34px;">ت</th>
+              <th class="text-center">التاريخ</th>
+              <th class="text-center">رقم السند</th>
+              <th>المستثمر المحال</th>
+              <th>الزبون / العقد</th>
               <th>البيان المحاسبي</th>
-              <th style="width: 110px; text-align: center;">عمولة الإحالة (د.ع)</th>
+              <th class="text-center">عمولة الإحالة (د.ع)</th>
             </tr>
           </thead>
           <tbody>
@@ -783,16 +1079,14 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                 ? referralCommissionRows
                     .map(
                       (tx, idx) => `
-                <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px; text-align: right;">
-                  <td style="padding: 7px 5px; text-align: center; color: #64748b; font-weight: bold;">${idx + 1}</td>
-                  <td style="padding: 7px 5px; font-family: monospace; direction: ltr; text-align: center;">${tx.date}</td>
-                  <td style="padding: 7px 5px; font-family: monospace; font-weight: bold; color: #0f172a; text-align: center;">${tx.referenceNo || '—'}</td>
-                  <td style="padding: 7px 5px; font-weight: bold; color: #7c3aed;">${tx.investorName || 'مستثمر محال'}</td>
-                  <td style="padding: 7px 5px; color: #334155;">${tx.borrowerName || 'عقد تقسيط'}</td>
-                  <td style="padding: 7px 5px; color: #475569; line-height: 1.4;">${tx.description}</td>
-                  <td style="padding: 7px 5px; font-weight: bold; font-family: monospace; text-align: center; color: #7c3aed; direction: ltr;">
-                    +${formatIQD(tx.amountIQD)} د.ع
-                  </td>
+                <tr>
+                  <td class="text-center nowrap" style="color: #64748b; font-weight: bold;">${idx + 1}</td>
+                  <td class="mono-cell">${escapeReportHtml(tx.date)}</td>
+                  <td class="mono-cell" style="font-weight: bold; color: #0f172a;">${escapeReportHtml(resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch))}</td>
+                  <td class="nowrap" style="font-weight: bold; color: #7c3aed;">${escapeReportHtml(tx.investorName || 'مستثمر محال')}</td>
+                  <td class="nowrap" style="color: #334155;">${escapeReportHtml(tx.borrowerName || 'عقد تقسيط')}</td>
+                  <td style="color: #475569; line-height: 1.45;">${escapeReportHtml(tx.description)}</td>
+                  <td class="amount-cell" style="color: #7c3aed;">+${formatIQD(tx.amountIQD)} د.ع</td>
                 </tr>
               `
                     )
@@ -802,17 +1096,62 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
           </tbody>
         </table>
       `
+      : isCustomersMode
+      ? `
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th class="text-center" style="width: 36px;">ت</th>
+              <th>اسم الزبون</th>
+              <th>المواد الممولة</th>
+              <th class="text-center">عدد العقود</th>
+              <th class="text-center">إجمالي المبلغ (د.ع)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              portfolioCustomers.length > 0
+                ? portfolioCustomers
+                    .map(
+                      (c, idx) => `
+                <tr>
+                  <td class="text-center nowrap" style="color: #64748b; font-weight: bold;">${idx + 1}</td>
+                  <td class="nowrap" style="font-weight: bold; color: #0f172a;">${escapeReportHtml(c.borrowerName)}</td>
+                  <td style="color: #334155; line-height: 1.45;">${escapeReportHtml(c.itemsSummary || '—')}</td>
+                  <td class="text-center nowrap" style="font-weight: bold; color: #475569;">${c.contractsCount} عقد</td>
+                  <td class="amount-cell" style="color: #059669;">${formatIQD(c.totalAmount)} د.ع</td>
+                </tr>
+              `
+                    )
+                    .join('')
+                : `<tr><td colspan="5" style="text-align: center; padding: 25px; color: #64748b;">لا يوجد زبائن مسجلين قاموا بالشراء من محفظة هذا المستثمر خلال الفترة المحددة</td></tr>`
+            }
+          </tbody>
+          <tfoot>
+            <tr style="background-color: #f1f5f9; font-weight: bold; border-top: 2px solid #94a3b8;">
+              <td colspan="3" style="padding: 9px 10px; text-align: right; color: #0f172a;">
+                الإجمالي الكلي لمبيعات محفظة المستثمر (${portfolioCustomers.length} زبون)
+              </td>
+              <td class="text-center nowrap" style="padding: 9px 10px; color: #0f172a;">
+                ${totalPortfolioContractsCount} عقد
+              </td>
+              <td class="amount-cell" style="padding: 9px 10px; font-size: 10.5pt; color: #059669;">
+                ${formatIQD(totalPortfolioCustomersAmount)} د.ع
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      `
       : `
         <table class="ledger-table">
           <thead>
             <tr>
-              <th style="width: 25px;">ت</th>
-              <th style="width: 75px;">التاريخ</th>
-              <th style="width: 95px;">رقم السند/الوصل</th>
-              <th style="width: 110px;">نوع الحركة</th>
+              <th class="text-center" style="width: 34px;">ت</th>
+              <th class="text-center">التاريخ</th>
+              <th class="text-center">رقم السند/الوصل</th>
+              <th>نوع الحركة</th>
               <th>البيان والتفاصيل المحاسبية</th>
-              <th style="width: 100px;">الجهة المقابلة</th>
-              <th style="width: 100px;">المبلغ (د.ع)</th>
+              <th class="text-center">المبلغ (د.ع)</th>
             </tr>
           </thead>
           <tbody>
@@ -830,6 +1169,8 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                           ? 'إيداع رأس مال'
                           : tx.type === 'PURCHASE_INVENTORY'
                           ? 'شراء مواد بالمخزن'
+                          : tx.type === 'ISSUE_INSTALLMENT'
+                          ? 'تمويل زبون (عقد تقسيط)'
                           : tx.type === 'PAYMENT_RECEIVED'
                           ? 'سداد قسط واستلام أرباح'
                           : tx.type === 'REFERRAL_COMMISSION'
@@ -841,21 +1182,20 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                           : tx.type;
 
                       return `
-                        <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px; text-align: right;">
-                          <td style="padding: 7px 5px; text-align: center; color: #64748b; font-weight: bold;">${idx + 1}</td>
-                          <td style="padding: 7px 5px; font-family: monospace; direction: ltr; text-align: center;">${tx.date}</td>
-                          <td style="padding: 7px 5px; font-family: monospace; font-weight: bold; color: #0f172a; text-align: center;">${tx.referenceNo || '—'}</td>
-                          <td style="padding: 7px 5px; font-weight: 600; color: #1e293b;">${txTypeName}</td>
-                          <td style="padding: 7px 5px; color: #334155; line-height: 1.4;">${tx.description || '—'}</td>
-                          <td style="padding: 7px 5px; color: #475569; font-size: 10px;">${tx.fromWalletName || 'طرف خارجي'}</td>
-                          <td style="padding: 7px 5px; font-weight: bold; font-family: monospace; text-align: center; color: ${isIncoming ? '#059669' : '#dc2626'}; direction: ltr;">
+                        <tr>
+                          <td class="text-center nowrap" style="color: #64748b; font-weight: bold;">${idx + 1}</td>
+                          <td class="mono-cell">${escapeReportHtml(tx.date)}</td>
+                          <td class="mono-cell" style="font-weight: bold; color: #0f172a;">${escapeReportHtml(resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch))}</td>
+                          <td class="nowrap" style="font-weight: 600; color: #1e293b;">${escapeReportHtml(txTypeName)}</td>
+                          <td style="color: #334155; line-height: 1.45;">${escapeReportHtml(tx.description || '—')}</td>
+                          <td class="amount-cell" style="color: ${isIncoming ? '#059669' : '#dc2626'};">
                             ${isIncoming ? '+' : '-'}${formatIQD(tx.amountIQD)} د.ع
                           </td>
                         </tr>
                       `;
                     })
                     .join('')
-                : `<tr><td colspan="7" style="text-align: center; padding: 20px; color: #64748b;">لا توجد أي قيود مسجلة خلال الفترة الزمنية المحددة</td></tr>`
+                : `<tr><td colspan="6" style="text-align: center; padding: 20px; color: #64748b;">لا توجد أي قيود مسجلة خلال الفترة الزمنية المحددة</td></tr>`
             }
           </tbody>
         </table>
@@ -867,194 +1207,127 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="utf-8">
-        <title>كشف حساب المستثمرين - ${ownerName}</title>
+        <title>${escapeReportHtml(reportTitle)} - ${escapeReportHtml(ownerName)}</title>
         <style>
-          @page {
-            size: A4 portrait;
-            margin: 12mm 10mm;
-          }
-          * {
-            box-sizing: border-box;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif, 'Cairo', 'Amiri';
-            background-color: #ffffff !important;
-            color: #0f172a !important;
-            margin: 0;
-            padding: 0;
-            font-size: 12px;
-            direction: rtl;
-          }
+          ${generateReportPrintStyles({ orientation: 'landscape' })}
           .sheet-container {
             width: 100%;
-            max-width: 190mm;
-            margin: 0 auto;
-          }
-          .header-box {
-            border-bottom: 2px solid #0f172a;
-            padding-bottom: 12px;
-            margin-bottom: 12px;
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-          }
-          .company-title {
-            font-size: 16px;
-            font-weight: 900;
-            color: #0f172a;
-            margin: 0 0 3px 0;
-          }
-          .company-subtitle {
-            font-size: 11px;
-            color: #475569;
-            margin: 0;
-          }
-          .badge-doc {
-            background-color: #0f172a;
-            color: #ffffff;
-            font-size: 13px;
-            font-weight: bold;
-            padding: 5px 12px;
-            border-radius: 6px;
-            display: inline-block;
-          }
-          .meta-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 8px;
-            background-color: #f8fafc;
-            border: 1px solid #cbd5e1;
-            border-radius: 8px;
-            padding: 10px;
-            margin-bottom: 12px;
-            font-size: 11px;
-          }
-          .meta-item span {
-            color: #64748b;
-            display: block;
-            font-size: 10px;
-          }
-          .meta-item strong {
-            color: #0f172a;
-            font-size: 11px;
-          }
-          .summary-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 14px;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            overflow: hidden;
-          }
-          .summary-table th {
-            background-color: #f1f5f9;
-            padding: 7px;
-            font-size: 10px;
-            color: #475569;
-            border: 1px solid #e2e8f0;
-            text-align: center;
-          }
-          .summary-table td {
-            padding: 8px 6px;
-            font-size: 11px;
-            font-weight: bold;
-            font-family: monospace;
-            border: 1px solid #e2e8f0;
-            text-align: center;
           }
           table.ledger-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 10px;
+            margin-top: 8px;
+            font-size: 9pt;
+          }
+          table.ledger-table thead {
+            display: table-header-group;
+          }
+          table.ledger-table tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
           }
           table.ledger-table th {
             background-color: #1e293b;
             color: #ffffff;
-            font-size: 11px;
-            font-weight: bold;
-            padding: 8px 6px;
+            font-size: 9pt;
+            font-weight: 700;
+            padding: 7px 6px;
             text-align: right;
             border: 1px solid #1e293b;
+            white-space: nowrap;
           }
           table.ledger-table td {
+            padding: 6px 6px;
             border: 1px solid #e2e8f0;
+            vertical-align: middle;
+          }
+          table.ledger-table tbody tr:nth-child(even) {
+            background-color: #f8fafc;
+          }
+          .amount-cell {
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: 700;
+            text-align: center;
+            direction: ltr;
+            white-space: nowrap;
+          }
+          .mono-cell {
+            font-family: 'Courier New', Courier, monospace;
+            text-align: center;
+            direction: ltr;
+            white-space: nowrap;
+          }
+          .grand-total-box {
+            margin-top: 12px;
+            padding: 9px 14px;
+            border-radius: 6px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 10pt;
+            font-weight: 800;
+            page-break-inside: avoid;
+          }
+          .report-footer {
+            justify-content: space-around;
+            margin-top: 26px;
+            padding-top: 14px;
+          }
+          .sig-box {
+            width: 220px;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .sig-line {
+            margin-top: 42px;
+            border-bottom: 1px dotted #64748b;
           }
         </style>
       </head>
       <body>
         <div class="sheet-container">
-          <!-- Clean Header -->
-          <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-start;">
-            <div style="text-align: right;">
-              <h1 style="font-size: 18px; font-weight: 900; color: #0f172a; margin: 0 0 4px 0;">${profile.companyName}</h1>
-              <p style="font-size: 11px; color: #475569; margin: 0;">${profile.companyAddress}${profile.companyPhone ? ` • ${profile.companyPhone}` : ''}</p>
-            </div>
-            <div style="text-align: left;">
-              <h2 style="font-size: 14px; font-weight: bold; color: #0f172a; margin: 0 0 4px 0;">
-                ${isGeneralMode ? 'كشف حركات ومسحوبات المستثمر' : isReferralMode ? 'كشف أرباح وعمولات الإحالة واستقطاب رؤوس الأموال' : 'كشف حساب مالي تفصيلي'}
-              </h2>
-              <span style="font-size: 11px; color: #64748b;">تاريخ الطباعة: <strong>${currentDateFormatted}</strong></span>
-            </div>
-          </div>
-          <div style="font-size: 11px; color: #475569; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; background: #f8fafc; padding: 6px 10px; border-radius: 6px; border: 1px solid #e2e8f0;">
-            <span>الفترة: <strong>من ${startDate || 'البداية'} إلى ${endDate || 'اليوم'}</strong></span>
-            <span>المستثمر: <strong>${ownerName}</strong></span>
-          </div>
+          ${generateReportPrintHeaderHtml({
+            title: reportTitle,
+            subtitle: `المستثمر: ${ownerName} • الفترة: من ${startDate || 'البداية'} إلى ${endDate || 'اليوم'}`,
+            profile,
+            metaItems: [
+              { label: 'تاريخ الطباعة', value: currentDateFormatted },
+              reportMetaCount
+            ]
+          })}
+
+          ${kpisHtml}
 
           ${
-            isReferralMode
+            isReferralMode && referredInvestorsList.length > 0
               ? `
-            <div style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
-              <div>
-                <span style="color: #6d28d9; font-weight: bold; display: block;">أرباح المحفظة المباشرة:</span>
-                <strong style="font-family: monospace; color: #0f172a; font-size: 12px;">${formatIQD(periodInvestorProfits)} د.ع</strong>
-              </div>
-              <div style="font-size: 13px; font-weight: bold; color: #8b5cf6;">+</div>
-              <div>
-                <span style="color: #6d28d9; font-weight: bold; display: block;">عمولات الإحالة المكتسبة:</span>
-                <strong style="font-family: monospace; color: #7c3aed; font-size: 12px;">+${formatIQD(totalReferralCommissionsInView)} د.ع</strong>
-              </div>
-              <div style="font-size: 13px; font-weight: bold; color: #8b5cf6;">=</div>
-              <div>
-                <span style="color: #059669; font-weight: bold; display: block;">إجمالي العائد الموحد:</span>
-                <strong style="font-family: monospace; color: #059669; font-size: 13px;">${formatIQD(periodInvestorProfits + totalReferralCommissionsInView)} د.ع</strong>
-              </div>
+            <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; font-size: 8.5pt; color: #475569;">
+              <strong>المستثمرون المحالون في الشبكة: </strong>
+              ${referredInvestorsList.map((r) => `${escapeReportHtml(r.name)} (${r.contract?.referrerSharePercent || 0}% عمولة)`).join(' • ')}
             </div>
-            ${
-              referredInvestorsList.length > 0
-                ? `
-              <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px; margin-bottom: 12px; font-size: 10px; color: #475569;">
-                <strong>المستثمرون المحالون في الشبكة: </strong>
-                ${referredInvestorsList.map(r => `${r.name} (${r.contract?.referrerSharePercent || 0}% عمولة)`).join(' • ')}
-              </div>
-            `
-                : ''
-            }
           `
               : ''
           }
 
-          <!-- Rendered Table (General Withdrawals, Referral Commissions or Detailed Ledger) -->
+          <!-- Rendered Table (General Withdrawals, Referral Commissions, Portfolio Customers, or Detailed Ledger) -->
           ${tableContentHtml}
 
           <!-- Grand Total Box -->
           ${
             isGeneralMode
               ? `
-            <div style="margin-top: 14px; padding: 10px 14px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: bold;">
+            <div class="grand-total-box" style="background-color: #f8fafc; border: 1px solid #cbd5e1;">
               <span>إجمالي المبالغ المسحوبة:</span>
-              <span style="font-family: monospace; font-size: 14px; color: #b91c1c; direction: ltr;">
+              <span class="amount-cell" style="font-size: 11.5pt; color: #b91c1c;">
                 -${formatIQD(totalGeneralWithdrawnInView)} د.ع
               </span>
             </div>
           `
               : isReferralMode
               ? `
-            <div style="margin-top: 14px; padding: 10px 14px; background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: bold;">
+            <div class="grand-total-box" style="background-color: #f5f3ff; border: 1px solid #ddd6fe;">
               <span style="color: #6d28d9;">إجمالي عمولات الإحالة المستلمة:</span>
-              <span style="font-family: monospace; font-size: 14px; color: #7c3aed; direction: ltr;">
+              <span class="amount-cell" style="font-size: 11.5pt; color: #7c3aed;">
                 +${formatIQD(totalReferralCommissionsInView)} د.ع
               </span>
             </div>
@@ -1062,18 +1335,13 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
               : ''
           }
 
-          <!-- Simple Signatures Row -->
-          <div style="display: flex; justify-content: space-between; margin-top: 35px; padding-top: 15px; border-top: 1px dashed #cbd5e1; page-break-inside: avoid;">
-            <div style="width: 40%; text-align: center; font-size: 12px; color: #0f172a;">
-              <strong>توقيع المحاسب المالي</strong>
-              <div style="height: 35px; border-bottom: 1px dotted #94a3b8; margin: 10px 30px 5px 30px;"></div>
-            </div>
-            <div style="width: 40%; text-align: center; font-size: 12px; color: #0f172a;">
-              <strong>اعتماد الإدارة العامة</strong>
-              <div style="height: 35px; border-bottom: 1px dotted #94a3b8; margin: 10px 30px 5px 30px;"></div>
-              <span style="font-size: 11px; color: #64748b;">${profile.managerName || 'أحمد إياد'}</span>
-            </div>
-          </div>
+          ${generateReportPrintFooterHtml({
+            profile,
+            signatures: [
+              'توقيع المحاسب المالي',
+              'الادارة : احمد اياد ابراهيم'
+            ]
+          })}
         </div>
       </body>
       </html>
@@ -1099,10 +1367,10 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-3 md:p-5 animate-in fade-in duration-200"
     >
       <div
-        className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+        className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-[97vw] 2xl:max-w-[1750px] max-h-[94vh] flex flex-col overflow-hidden shadow-2xl"
       >
         {/* Header */}
         <div className="p-4 sm:p-6 bg-slate-950 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1126,6 +1394,8 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                     ? 'كشف الحركات والمسحوبات العامة'
                     : statementViewMode === 'REFERRAL_COMMISSIONS'
                     ? 'كشف أرباح وعمولات الإحالة'
+                    : statementViewMode === 'PORTFOLIO_CUSTOMERS'
+                    ? 'زبائن المحفظة والمبيعات'
                     : 'كشف تفصيلي أصولي'}
                 </span>
               </div>
@@ -1231,6 +1501,18 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
             <ListFilter className="w-4 h-4" />
             <span>الكشف المالي التفصيلي (كافة القيود)</span>
           </button>
+
+          <button
+            onClick={() => setStatementViewMode('PORTFOLIO_CUSTOMERS')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+              statementViewMode === 'PORTFOLIO_CUSTOMERS'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800'
+            }`}
+          >
+            <Users className="w-4 h-4 text-blue-400" />
+            <span>زبائن المحفظة والمبيعات ({portfolioCustomers.length})</span>
+          </button>
         </div>
 
         {/* Date Range Selector & Period Controls */}
@@ -1302,7 +1584,11 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
               <Search className="w-4 h-4 text-slate-400 shrink-0" />
               <input
                 type="text"
-                placeholder="بحث باسم المستثمر، رقم السند، أو البيان..."
+                placeholder={
+                  statementViewMode === 'PORTFOLIO_CUSTOMERS'
+                    ? 'بحث باسم الزبون، المادة، أو رقم العقد...'
+                    : 'بحث باسم المستثمر، رقم السند، أو البيان...'
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="bg-transparent text-white placeholder-slate-500 w-full outline-none text-xs"
@@ -1320,50 +1606,81 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
         </div>
 
         {/* Period Summary Stats Cards */}
-        <div className="p-4 bg-slate-950/40 border-b border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 text-xs">
-          <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
-            <span className="text-slate-400 text-[10px] block">إيداعات الفترة:</span>
-            <span className="font-bold text-emerald-400 font-mono">{formatIQD(periodDeposits)} د.ع</span>
-          </div>
+        {statementViewMode === 'PORTFOLIO_CUSTOMERS' ? (
+          <div className="p-4 bg-slate-950/40 border-b border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+              <div>
+                <span className="text-slate-400 text-[10px] block font-semibold">إجمالي عدد الزبائن بالمحفظة:</span>
+                <span className="text-base font-black text-white font-mono">{portfolioCustomers.length} زبون</span>
+              </div>
+              <Users className="w-5 h-5 text-blue-400" />
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-amber-950/20 border border-amber-500/30">
-            <span className="text-amber-400 text-[10px] block font-semibold">مسحوبات الفترة:</span>
-            <span className="font-bold text-amber-400 font-mono">{formatIQD(periodWithdrawals)} د.ع</span>
-          </div>
+            <div className="p-3 rounded-2xl bg-blue-950/20 border border-blue-500/30 flex items-center justify-between">
+              <div>
+                <span className="text-blue-300 text-[10px] block font-semibold">إجمالي مبيعات المحفظة:</span>
+                <span className="text-base font-black text-blue-400 font-mono">{formatIQD(totalPortfolioCustomersAmount)} د.ع</span>
+              </div>
+              <TrendingUp className="w-5 h-5 text-blue-400" />
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
-            <span className="text-slate-400 text-[10px] block">مشتريات بضائع:</span>
-            <span className="font-bold text-slate-300 font-mono">{formatIQD(periodPurchases)} د.ع</span>
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+              <div>
+                <span className="text-slate-400 text-[10px] block font-semibold">متوسط قيمة الشراء للزبون:</span>
+                <span className="text-base font-black text-emerald-400 font-mono">
+                  {formatIQD(portfolioCustomers.length > 0 ? Math.round(totalPortfolioCustomersAmount / portfolioCustomers.length) : 0)} د.ع
+                </span>
+              </div>
+              <Boxes className="w-5 h-5 text-emerald-400" />
+            </div>
           </div>
+        ) : (
+          <div className="p-4 bg-slate-950/40 border-b border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 text-xs">
+            <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400 text-[10px] block whitespace-nowrap">إيداعات الفترة:</span>
+              <span className="font-bold text-emerald-400 font-mono whitespace-nowrap">{formatIQD(periodDeposits)} د.ع</span>
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
-            <span className="text-slate-400 text-[10px] block">تحصيلات الأقساط:</span>
-            <span className="font-bold text-purple-400 font-mono">{formatIQD(periodInstallments)} د.ع</span>
-          </div>
+            <div className="p-2.5 rounded-2xl bg-amber-950/20 border border-amber-500/30">
+              <span className="text-amber-400 text-[10px] block font-semibold whitespace-nowrap">مسحوبات الفترة:</span>
+              <span className="font-bold text-amber-400 font-mono whitespace-nowrap">{formatIQD(periodWithdrawals)} د.ع</span>
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
-            <span className="text-slate-400 text-[10px] block">أرباح المستثمرين بالفترة:</span>
-            <span className="font-bold text-emerald-300 font-mono">{formatIQD(periodInvestorProfits)} د.ع</span>
-          </div>
+            <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400 text-[10px] block whitespace-nowrap">مشتريات بضائع:</span>
+              <span className="font-bold text-slate-300 font-mono whitespace-nowrap">{formatIQD(periodPurchases)} د.ع</span>
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-purple-950/20 border border-purple-500/30">
-            <span className="text-purple-400 text-[10px] block font-semibold">عمولات الإحالة:</span>
-            <span className="font-bold text-purple-300 font-mono">+{formatIQD(periodReferralCommissions)} د.ع</span>
-          </div>
+            <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400 text-[10px] block whitespace-nowrap">تحصيلات الأقساط:</span>
+              <span className="font-bold text-purple-400 font-mono whitespace-nowrap">{formatIQD(periodInstallments)} د.ع</span>
+            </div>
 
-          <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
-            <span className="text-slate-400 text-[10px] block">صافي حركة الفترة:</span>
-            <span className={`font-bold font-mono ${netPeriodFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {netPeriodFlow >= 0 ? '+' : ''}{formatIQD(netPeriodFlow)} د.ع
-            </span>
+            <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400 text-[10px] block whitespace-nowrap">أرباح المستثمرين بالفترة:</span>
+              <span className="font-bold text-emerald-300 font-mono whitespace-nowrap">{formatIQD(periodInvestorProfits)} د.ع</span>
+            </div>
+
+            <div className="p-2.5 rounded-2xl bg-purple-950/20 border border-purple-500/30">
+              <span className="text-purple-400 text-[10px] block font-semibold whitespace-nowrap">عمولات الإحالة:</span>
+              <span className="font-bold text-purple-300 font-mono whitespace-nowrap">+{formatIQD(periodReferralCommissions)} د.ع</span>
+            </div>
+
+            <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800/80">
+              <span className="text-slate-400 text-[10px] block whitespace-nowrap">صافي حركة الفترة:</span>
+              <span className={`font-bold font-mono whitespace-nowrap ${netPeriodFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {netPeriodFlow >= 0 ? '+' : ''}{formatIQD(netPeriodFlow)} د.ع
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Filter Tx Types in Detailed Mode */}
         {statementViewMode === 'DETAILED_LEDGER' && (
-          <div className="p-3 bg-slate-900 border-b border-slate-800/80 flex items-center justify-between gap-2 overflow-x-auto text-xs">
-            <span className="text-slate-400 font-semibold shrink-0">تصفية نوع القيد:</span>
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+          <div className="p-3 bg-slate-900 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+            {/* Filter Buttons */}
+            <div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-full">
+              <span className="text-slate-400 font-semibold shrink-0 ml-1 whitespace-nowrap">تصفية القيود:</span>
               <button
                 onClick={() => setTxTypeFilter('ALL')}
                 className={`px-3 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap ${
@@ -1405,6 +1722,16 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                 شراء مواد
               </button>
               <button
+                onClick={() => setTxTypeFilter('ISSUE_INSTALLMENT')}
+                className={`px-3 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap ${
+                  txTypeFilter === 'ISSUE_INSTALLMENT'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                    : 'bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                تمويل زبائن وعقود
+              </button>
+              <button
                 onClick={() => setTxTypeFilter('PAYMENT_RECEIVED')}
                 className={`px-3 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap ${
                   txTypeFilter === 'PAYMENT_RECEIVED'
@@ -1424,6 +1751,57 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
               >
                 عمولات الإحالة
               </button>
+            </div>
+
+            {/* Sorting & Page Size Controls */}
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              {/* Sorting Dropdown */}
+              <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 whitespace-nowrap">
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="text-slate-400 font-semibold whitespace-nowrap">الترتيب:</span>
+                <select
+                  value={detailedLedgerSortMode}
+                  onChange={(e) => setDetailedLedgerSortMode(e.target.value as DetailedLedgerSortMode)}
+                  className="bg-transparent text-white font-bold outline-none cursor-pointer text-xs"
+                >
+                  <option value="CHRONO_ASC" className="bg-slate-900 text-white">
+                    تتابع التسجيل الطبيعي (إيداع ← شراء ← تمويل ← سداد)
+                  </option>
+                  <option value="CHRONO_DESC" className="bg-slate-900 text-white">
+                    من الأحدث للأقدم (تاريخ تنازلي)
+                  </option>
+                  <option value="AMOUNT_DESC" className="bg-slate-900 text-white">
+                    من الأكبر للأصغر (حسب المبلغ)
+                  </option>
+                  <option value="AMOUNT_ASC" className="bg-slate-900 text-white">
+                    من الأصغر للأكبر (حسب المبلغ)
+                  </option>
+                  <option value="ALPHA_ASC" className="bg-slate-900 text-white">
+                    من أ إلى ي (أبجدياً)
+                  </option>
+                  <option value="ALPHA_DESC" className="bg-slate-900 text-white">
+                    من ي إلى أ (أبجدياً)
+                  </option>
+                </select>
+              </div>
+
+              {/* Page Size Selector */}
+              <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1 text-[11px] whitespace-nowrap">
+                <span className="text-slate-400 font-semibold px-1.5 whitespace-nowrap">عرض:</span>
+                {[50, 100, 200].map((size) => (
+                  <button
+                    key={size}
+                    onClick={() => setPageSize(size)}
+                    className={`px-2 py-0.5 rounded-lg font-bold transition-all whitespace-nowrap ${
+                      pageSize === size
+                        ? 'bg-emerald-500 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -1612,8 +1990,8 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                         <tr key={tx.id} className="hover:bg-slate-900/50 transition-colors">
                           <td className="py-3 px-3.5 text-center font-bold text-slate-500">{idx + 1}</td>
                           <td className="py-3 px-3.5 text-center font-mono text-slate-400">{tx.date}</td>
-                          <td className="py-3 px-3.5 text-center font-mono font-bold text-amber-300">
-                            {tx.referenceNo || 'سند عمولة'}
+                          <td className="py-3 px-3.5 text-center font-mono font-bold text-amber-300 whitespace-nowrap">
+                            {resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch)}
                           </td>
                           <td className="py-3 px-3.5">
                             <span className="font-bold text-purple-400">{tx.investorName || 'مستثمر محال'}</span>
@@ -1639,6 +2017,161 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                 </div>
               )}
             </div>
+          ) : statementViewMode === 'PORTFOLIO_CUSTOMERS' ? (
+            /* VIEW MODE 4: Portfolio Customers Statement (زبائن المحفظة والمبيعات) */
+            <div className="space-y-3">
+              {/* Table Controls / Sorting Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 p-3 rounded-2xl border border-slate-800/80">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-slate-400 font-medium">الفرز والترتيب:</span>
+                  <button
+                    onClick={() => {
+                      if (customerSortBy === 'amount') {
+                        setCustomerSortDir(customerSortDir === 'desc' ? 'asc' : 'desc');
+                      } else {
+                        setCustomerSortBy('amount');
+                        setCustomerSortDir('desc');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
+                      customerSortBy === 'amount'
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                        : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    <span>المبلغ</span>
+                    {customerSortBy === 'amount' && (
+                      <span className="text-[11px]">{customerSortDir === 'desc' ? '↓ (الأعلى)' : '↑ (الأقل)'}</span>
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      if (customerSortBy === 'name') {
+                        setCustomerSortDir(customerSortDir === 'asc' ? 'desc' : 'asc');
+                      } else {
+                        setCustomerSortBy('name');
+                        setCustomerSortDir('asc');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
+                      customerSortBy === 'name'
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                        : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    <span>اسم الزبون</span>
+                    {customerSortBy === 'name' && (
+                      <span className="text-[11px]">{customerSortDir === 'asc' ? 'أ ← ي' : 'ي ← أ'}</span>
+                    )}
+                  </button>
+                </div>
+
+                <div className="text-xs text-slate-400">
+                  إجمالي عدد الزبائن بالجدول: <strong className="text-white font-mono">{portfolioCustomers.length}</strong>
+                </div>
+              </div>
+
+              {portfolioCustomers.length === 0 ? (
+                <div className="text-center py-16 text-slate-500 space-y-3">
+                  <Users className="w-12 h-12 mx-auto text-slate-600 stroke-[1.5]" />
+                  <p className="text-xs">لا يوجد زبائن مسجلين قاموا بالشراء من محفظة هذا المستثمر خلال الفترة المحددة</p>
+                  <button
+                    onClick={() => handleSetPreset('ALL')}
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold hover:bg-slate-700 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>عرض كافة الفترات</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-2xl border border-slate-800/80">
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-950 text-slate-400 text-[11px] font-semibold border-b border-slate-800">
+                      <tr>
+                        <th className="py-3 px-3.5 w-14 text-center">ت</th>
+                        <th
+                          onClick={() => {
+                            if (customerSortBy === 'name') {
+                              setCustomerSortDir(customerSortDir === 'asc' ? 'desc' : 'asc');
+                            } else {
+                              setCustomerSortBy('name');
+                              setCustomerSortDir('asc');
+                            }
+                          }}
+                          className="py-3 px-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>اسم الزبون</span>
+                            <span className="text-blue-400 text-xs">
+                              {customerSortBy === 'name' ? (customerSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                            </span>
+                          </div>
+                        </th>
+                        <th
+                          onClick={() => {
+                            if (customerSortBy === 'amount') {
+                              setCustomerSortDir(customerSortDir === 'desc' ? 'asc' : 'desc');
+                            } else {
+                              setCustomerSortBy('amount');
+                              setCustomerSortDir('desc');
+                            }
+                          }}
+                          className="py-3 px-4 text-left cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span>المبلغ</span>
+                            <span className="text-blue-400 text-xs">
+                              {customerSortBy === 'amount' ? (customerSortDir === 'desc' ? '↓' : '↑') : '↕'}
+                            </span>
+                          </div>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 bg-slate-900/40">
+                      {portfolioCustomers.map((cust, idx) => (
+                        <tr key={cust.borrowerId || `${cust.borrowerName}-${idx}`} className="hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3.5 px-3.5 text-center font-bold text-slate-500">{idx + 1}</td>
+                          <td className="py-3.5 px-4">
+                            <div className="space-y-0.5">
+                              <span className="font-bold text-white text-sm block">{cust.borrowerName}</span>
+                              <div className="flex items-center gap-2 text-[10.5px] text-slate-400 flex-wrap">
+                                <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-[10px]">
+                                  {cust.contractsCount} {cust.contractsCount > 1 ? 'عقود تقسيط' : 'عقد تقسيط'}
+                                </span>
+                                {cust.itemsSummary && (
+                                  <span className="text-slate-400">
+                                    المواد: {cust.itemsSummary}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-left">
+                            <div className="flex flex-col items-end">
+                              <span className="font-mono text-emerald-400 font-black text-sm tracking-tight">
+                                {formatIQD(cust.totalAmount)} د.ع
+                              </span>
+                              <span className="text-[10px] text-slate-500">إجمالي المشتريات بالتقسيط</span>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-950 font-bold border-t border-slate-800">
+                      <tr>
+                        <td colSpan={2} className="py-3.5 px-4 text-white text-xs">
+                          الإجمالي الكلي لمبيعات محفظة المستثمر ({portfolioCustomers.length} زبون)
+                        </td>
+                        <td className="py-3.5 px-4 text-left font-mono text-emerald-400 font-black text-sm">
+                          {formatIQD(totalPortfolioCustomersAmount)} د.ع
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </div>
           ) : (
             <div>
               {filteredTransactions.length === 0 ? (
@@ -1655,7 +2188,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {filteredTransactions.map((tx) => {
+                  {paginatedTransactions.map((tx) => {
                     const isIncoming =
                       (effectiveWallet && tx.toWalletId === effectiveWallet.id) ||
                       tx.type === 'DEPOSIT' ||
@@ -1667,6 +2200,7 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                       tx.type === 'WITHDRAWAL' ||
                       (effectiveWallet && tx.type === 'EXPENSE' && tx.fromWalletId === effectiveWallet.id) ||
                       tx.description?.includes('سحب');
+                    const isFinancing = tx.type === 'ISSUE_INSTALLMENT' || tx.description?.includes('تمويل');
 
                     return (
                       <div
@@ -1674,13 +2208,15 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                         className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80 hover:border-slate-700 transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs"
                       >
                         {/* Left Info */}
-                        <div className="flex items-start gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
                           <div
                             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                               isIncoming
                                 ? 'bg-emerald-500/20 text-emerald-400'
                                 : isWithdrawal
                                 ? 'bg-amber-500/20 text-amber-400'
+                                : isFinancing
+                                ? 'bg-blue-500/20 text-blue-400'
                                 : 'bg-rose-500/20 text-rose-400'
                             }`}
                           >
@@ -1688,23 +2224,27 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                               <ArrowDownLeft className="w-4 h-4" />
                             ) : isWithdrawal ? (
                               <ArrowUpRight className="w-4 h-4 text-amber-400" />
+                            ) : isFinancing ? (
+                              <Boxes className="w-4 h-4 text-blue-400" />
                             ) : (
                               <ArrowUpRight className="w-4 h-4" />
                             )}
                           </div>
 
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
-                                {tx.referenceNo || 'سند مالي'}
+                              <span className="font-mono font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20 whitespace-nowrap">
+                                {resolveTransactionVoucherNo(tx, allTransactions, store?.numberingResetEpoch)}
                               </span>
-                              <span className="text-[10px] text-slate-400 font-mono">• {tx.date}</span>
+                              <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">• {tx.date}</span>
                               <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
                                   tx.type === 'DEPOSIT'
                                     ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                                     : tx.type === 'PURCHASE_INVENTORY'
                                     ? 'bg-slate-800 text-slate-300'
+                                    : tx.type === 'ISSUE_INSTALLMENT'
+                                    ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
                                     : tx.type === 'PAYMENT_RECEIVED'
                                     ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
                                     : tx.type === 'REFERRAL_COMMISSION'
@@ -1718,6 +2258,8 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                                   ? 'إيداع رأس مال'
                                   : tx.type === 'PURCHASE_INVENTORY'
                                   ? 'شراء مواد بالمخزن'
+                                  : tx.type === 'ISSUE_INSTALLMENT'
+                                  ? 'تمويل زبون (عقد تقسيط)'
                                   : tx.type === 'PAYMENT_RECEIVED'
                                   ? 'سداد قسط واستلام أرباح'
                                   : tx.type === 'REFERRAL_COMMISSION'
@@ -1728,40 +2270,40 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                               </span>
                             </div>
 
-                            <p className="text-slate-200 font-medium">{tx.description}</p>
-
-                            <div className="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
-                              <span>المصدر: <strong className="text-slate-300">{tx.fromWalletName}</strong></span>
-                              <span>←</span>
-                              <span>الوجهة: <strong className="text-slate-300">{tx.toWalletName}</strong></span>
-                            </div>
+                            <p className="text-slate-200 font-medium text-xs sm:text-sm leading-snug break-words">{tx.description}</p>
 
                             {/* Profit Shares breakdown if available */}
                             {(tx.investorProfitShareIQD || tx.companyProfitShareIQD) && (
-                              <div className="text-[10px] text-indigo-300 pt-0.5 flex items-center gap-3">
-                                <span>حصة المستثمر من الربح: <strong>{formatIQD(tx.investorProfitShareIQD || 0)} د.ع</strong></span>
+                              <div className="text-[10px] text-indigo-300 pt-0.5 flex items-center gap-3 flex-wrap whitespace-nowrap">
+                                <span className="whitespace-nowrap">حصة المستثمر من الربح: <strong className="font-mono">{formatIQD(tx.investorProfitShareIQD || 0)} د.ع</strong></span>
                                 <span>|</span>
-                                <span>عمولة الشركة: <strong>{formatIQD(tx.companyProfitShareIQD || 0)} د.ع</strong></span>
+                                <span className="whitespace-nowrap">عمولة الشركة: <strong className="font-mono">{formatIQD(tx.companyProfitShareIQD || 0)} د.ع</strong></span>
                               </div>
                             )}
                           </div>
                         </div>
 
                         {/* Right Amount */}
-                        <div className="text-left shrink-0 self-end md:self-center flex flex-col items-end">
+                        <div className="text-left shrink-0 self-end md:self-center flex flex-col items-end whitespace-nowrap">
                           <p
-                            className={`text-base font-black font-mono tracking-tight ${
-                              isIncoming ? 'text-emerald-400' : isWithdrawal ? 'text-amber-400' : 'text-rose-400'
+                            className={`text-base sm:text-lg font-black font-mono tracking-tight whitespace-nowrap ${
+                              isIncoming
+                                ? 'text-emerald-400'
+                                : isWithdrawal
+                                ? 'text-amber-400'
+                                : isFinancing
+                                ? 'text-blue-400'
+                                : 'text-rose-400'
                             }`}
                           >
                             {isIncoming ? '+' : '-'}{formatIQD(tx.amountIQD)} د.ع
                           </p>
-                          <span className="text-[10px] text-slate-500 block">دينار عراقي IQD</span>
+                          <span className="text-[10px] text-slate-500 block whitespace-nowrap">دينار عراقي IQD</span>
 
                           {tx.type === 'DEPOSIT' && (
                             <button
                               onClick={() => handleOpenDepositReceipt(tx)}
-                              className="mt-2 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[10.5px] font-bold border border-emerald-500/30 flex items-center gap-1 transition-all"
+                              className="mt-2 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[10.5px] font-bold border border-emerald-500/30 flex items-center gap-1 transition-all whitespace-nowrap"
                               title="معاينة وطباعة وصل وسند القبض المالي"
                             >
                               <Printer className="w-3 h-3" />
@@ -1772,6 +2314,58 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
                       </div>
                     );
                   })}
+
+                  {/* Pagination Controls */}
+                  {filteredTransactions.length > 0 && (
+                    <div className="mt-4 p-3 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                      <div className="text-slate-400 font-medium whitespace-nowrap">
+                        عرض القيود من <strong className="text-white font-mono">{startIndex + 1}</strong> إلى{' '}
+                        <strong className="text-white font-mono">{Math.min(endIndex, filteredTransactions.length)}</strong> من إجمالي{' '}
+                        <strong className="text-emerald-400 font-mono">{filteredTransactions.length}</strong> قيد
+                      </div>
+
+                      <div className="flex items-center gap-1.5 select-none whitespace-nowrap">
+                        <button
+                          onClick={() => setCurrentPage(1)}
+                          disabled={currentPage === 1}
+                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                          title="الصفحة الأولى"
+                        >
+                          <ChevronsRight className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          disabled={currentPage === 1}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-all whitespace-nowrap"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                          <span>السابقة</span>
+                        </button>
+
+                        <div className="px-3 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-300 font-bold whitespace-nowrap">
+                          صفحة <span className="text-emerald-400 font-mono">{currentPage}</span> من{' '}
+                          <span className="text-white font-mono">{totalPages}</span>
+                        </div>
+
+                        <button
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          disabled={currentPage === totalPages}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-all whitespace-nowrap"
+                        >
+                          <span>التالية</span>
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setCurrentPage(totalPages)}
+                          disabled={currentPage === totalPages}
+                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                          title="الصفحة الأخيرة"
+                        >
+                          <ChevronsLeft className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1779,19 +2373,36 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+        <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 flex-wrap gap-2">
           <span>
-            إجمالي عدد القيود: <strong className="text-white font-mono">{statementViewMode === 'GENERAL_WITHDRAWALS' ? generalWithdrawalRows.length : statementViewMode === 'REFERRAL_COMMISSIONS' ? referralCommissionRows.length : filteredTransactions.length}</strong>
+            إجمالي عدد القيود:{' '}
+            <strong className="text-white font-mono">
+              {statementViewMode === 'GENERAL_WITHDRAWALS'
+                ? generalWithdrawalRows.length
+                : statementViewMode === 'REFERRAL_COMMISSIONS'
+                ? referralCommissionRows.length
+                : statementViewMode === 'PORTFOLIO_CUSTOMERS'
+                ? portfolioCustomers.length
+                : filteredTransactions.length}
+            </strong>
+            {statementViewMode === 'DETAILED_LEDGER' && totalPages > 1 && (
+              <span className="mr-2 text-slate-400 whitespace-nowrap">
+                (صفحة <strong className="text-emerald-400 font-mono">{currentPage}</strong> من <strong className="text-white font-mono">{totalPages}</strong>)
+              </span>
+            )}
             {statementViewMode === 'GENERAL_WITHDRAWALS' && (
-              <span className="mr-3">| إجمالي المسحوبات بالجدول: <strong className="text-amber-400 font-mono">{formatIQD(totalGeneralWithdrawnInView)} د.ع</strong></span>
+              <span className="mr-3 whitespace-nowrap">| إجمالي المسحوبات بالجدول: <strong className="text-amber-400 font-mono">{formatIQD(totalGeneralWithdrawnInView)} د.ع</strong></span>
             )}
             {statementViewMode === 'REFERRAL_COMMISSIONS' && (
-              <span className="mr-3">| إجمالي العمولات المستلمة: <strong className="text-purple-400 font-mono">+{formatIQD(totalReferralCommissionsInView)} د.ع</strong></span>
+              <span className="mr-3 whitespace-nowrap">| إجمالي العمولات المستلمة: <strong className="text-purple-400 font-mono">+{formatIQD(totalReferralCommissionsInView)} د.ع</strong></span>
+            )}
+            {statementViewMode === 'PORTFOLIO_CUSTOMERS' && (
+              <span className="mr-3 whitespace-nowrap">| إجمالي المبيعات بالجدول: <strong className="text-blue-400 font-mono">{formatIQD(totalPortfolioCustomersAmount)} د.ع</strong></span>
             )}
           </span>
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold transition-colors"
+            className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold transition-colors whitespace-nowrap"
           >
             إغلاق الكشف
           </button>
@@ -1803,6 +2414,8 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
         isOpen={!!viewingDepositReceipt}
         onClose={() => setViewingDepositReceipt(null)}
         receipt={viewingDepositReceipt}
+        companyProfile={profile}
+        store={store}
       />
     </div>
   );

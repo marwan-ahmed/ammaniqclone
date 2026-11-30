@@ -43,6 +43,7 @@ import {
 import { formatNumber, toEnglishDigits, formatIQD, formatTime } from '@/utils/formatters';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
 import { findDuplicateMatches } from '@/utils/nameSimilarity';
+import { escapeReportHtml, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 import { DuplicateWarningBanner } from '@/components/common/DuplicateWarningBanner';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
@@ -55,9 +56,11 @@ import {
   resolveReferralCommissionVoucher
 } from '@/utils/referralCalculations';
 import { ReferralContractBreakdownRow } from './ReferralContractBreakdownRow';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface ReferralsViewProps {
   store: SimulationStore;
+  hasPermission?: (permission: string) => boolean;
   onAddInvestor?: (data: {
     name: string;
     phone: string;
@@ -94,11 +97,14 @@ type SubTab = 'networks' | 'referred_investors' | 'commissions_ledger';
 
 export const ReferralsView: React.FC<ReferralsViewProps> = ({
   store,
+  hasPermission: propHasPermission,
   onAddInvestor,
   onUpdateInvestor,
   onWithdrawInvestor,
   setActiveTab
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('networks');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPartnerFilter, setSelectedPartnerFilter] = useState<'ALL' | 'INVESTORS_WITH_CAPITAL' | 'AFFILIATE_PARTNERS_ONLY'>('ALL');
@@ -399,7 +405,7 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
           previousBalance: prevBalance,
           newBalance: newBalance,
           notes: withdrawFormData.notes,
-          recordedBy: 'أحمد إياد',
+          recordedBy: store.companyProfile?.managerName || 'الإدارة العامة',
         };
 
         setSelectedWithdrawReceipt(receiptData);
@@ -437,7 +443,7 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
       previousBalance: (brokerWallet?.balance || 0) + (Number(tx.amountIQD) || 0),
       newBalance: brokerWallet?.balance || 0,
       notes: tx.description,
-      recordedBy: 'أحمد إياد',
+      recordedBy: store.companyProfile?.managerName || 'الإدارة العامة',
     };
     setSelectedWithdrawReceipt(receiptData);
     setIsWithdrawReceiptModalOpen(true);
@@ -638,7 +644,8 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
         </style>
       </head>
       <body>
-        <div class="title">شركة أمان للتقسيط - سامراء</div>
+        <div class="title">${escapeReportHtml(normalizeCompanyReportProfile(store.companyProfile).companyName)}${normalizeCompanyReportProfile(store.companyProfile).companyAddress ? ` - ${escapeReportHtml(normalizeCompanyReportProfile(store.companyProfile).companyAddress)}` : ''}</div>
+        ${normalizeCompanyReportProfile(store.companyProfile).companyPhone ? `<div class="subtitle">الهاتف المعتمد للإدارة: ${escapeReportHtml(normalizeCompanyReportProfile(store.companyProfile).companyPhone)}${normalizeCompanyReportProfile(store.companyProfile).companyActivity ? ` | ${escapeReportHtml(normalizeCompanyReportProfile(store.companyProfile).companyActivity)}` : ''}</div>` : ''}
         <div class="title">تقرير شبكة الإحالة والعمولات واستقطاب رؤوس الأموال المعتمد</div>
         <div class="subtitle">تاريخ التصدير: ${timestamp} | إجمالي العمولات المصروفة: ${formatNumber(totalCommissionsPaid)} د.ع | رؤوس الأموال المستقطبة: ${formatNumber(totalCapitalAttracted)} د.ع</div>
 
@@ -760,19 +767,14 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
     if (!printWindow) return;
 
     const timestamp = new Date().toLocaleDateString('en-GB');
-    const profile = store.companyProfile || {
-      companyName: 'شركة أمان للتقسيط والاستثمار المالي',
-      companyAddress: 'سامراء - حي الجامعة',
-      companyPhone: '07700000000',
-      managerName: 'أحمد إياد'
-    };
+    const profile = normalizeCompanyReportProfile(store.companyProfile);
 
     const html = `
       <!DOCTYPE html>
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="utf-8">
-        <title>تقرير شبكة الإحالة والعمولات - شركة أمان للتقسيط</title>
+        <title>تقرير شبكة الإحالة والعمولات - ${escapeReportHtml(profile.companyName)}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           body {
@@ -1033,31 +1035,37 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2.5">
             <PrivacyToggleButton />
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-lg shadow-purple-600/20 flex items-center gap-2 transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة وسيط إحالة جديد</span>
-            </button>
+            {hasPermission('REFERRALS_MANAGE') && (
+              <button
+                onClick={() => setIsAddModalOpen(true)}
+                className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold shadow-lg shadow-purple-600/20 flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة وسيط إحالة جديد</span>
+              </button>
+            )}
 
-            <button
-              onClick={handleExportExcel}
-              className="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700/80 flex items-center gap-2 transition-colors"
-              title="تصدير بيانات الشبكة بملف Excel"
-            >
-              <Download className="w-4 h-4 text-emerald-400" />
-              <span>تصدير Excel</span>
-            </button>
+            {(hasPermission('REPORTS_EXPORT') || hasPermission('REFERRALS_MANAGE')) && (
+              <button
+                onClick={handleExportExcel}
+                className="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700/80 flex items-center gap-2 transition-colors cursor-pointer"
+                title="تصدير بيانات الشبكة بملف Excel"
+              >
+                <Download className="w-4 h-4 text-emerald-400" />
+                <span>تصدير Excel</span>
+              </button>
+            )}
 
-            <button
-              onClick={handlePrint}
-              className="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700/80 flex items-center gap-2 transition-colors"
-              title="طباعة تقرير شبكة الإحالة A4"
-            >
-              <Printer className="w-4 h-4 text-purple-400" />
-              <span>طباعة التقرير</span>
-            </button>
+            {(hasPermission('REPORTS_EXPORT') || hasPermission('REFERRALS_MANAGE')) && (
+              <button
+                onClick={handlePrint}
+                className="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700/80 flex items-center gap-2 transition-colors cursor-pointer"
+                title="طباعة تقرير شبكة الإحالة A4"
+              >
+                <Printer className="w-4 h-4 text-purple-400" />
+                <span>طباعة التقرير</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1321,32 +1329,38 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
 
                     {/* Action Buttons & Expand Toggle */}
                     <div className="flex items-center gap-2 w-full md:w-auto justify-end flex-wrap">
-                      <button
-                        onClick={() => openBrokerWithdrawModal(referrer)}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold border border-emerald-500/30 flex items-center gap-1.5 transition-all"
-                        title="صرف وسحب عمولة نقداً للوسيط مع سند صرف رسمي"
-                      >
-                        <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>سحب عمولة نقداً</span>
-                      </button>
+                      {(hasPermission('REFERRALS_MANAGE') || hasPermission('INVESTORS_WITHDRAW')) && (
+                        <button
+                          onClick={() => openBrokerWithdrawModal(referrer)}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold border border-emerald-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                          title="صرف وسحب عمولة نقداً للوسيط مع سند صرف رسمي"
+                        >
+                          <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>سحب عمولة نقداً</span>
+                        </button>
+                      )}
 
-                      <button
-                        onClick={() => openEditModal(referrer)}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-bold border border-amber-500/30 flex items-center gap-1.5 transition-all"
-                        title="تعديل بيانات الوسيط أو تعديل وتعيين نسب عمولة المستثمرين التابعين له"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                        <span>تعديل بيانات الوسيط / العمولة</span>
-                      </button>
+                      {hasPermission('REFERRALS_MANAGE') && (
+                        <button
+                          onClick={() => openEditModal(referrer)}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-bold border border-amber-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                          title="تعديل بيانات الوسيط أو تعديل وتعيين نسب عمولة المستثمرين التابعين له"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+                          <span>تعديل بيانات الوسيط / العمولة</span>
+                        </button>
+                      )}
 
-                      <button
-                        onClick={() => setStatementInvestor(referrer)}
-                        className="px-3.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-bold border border-purple-500/30 flex items-center gap-1.5 transition-all"
-                        title="فتح كشف حساب عمولات الإحالة والطباعة"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>كشف حساب الإحالة</span>
-                      </button>
+                      {(hasPermission('INVESTORS_STATEMENT_PRINT') || hasPermission('REFERRALS_MANAGE')) && (
+                        <button
+                          onClick={() => setStatementInvestor(referrer)}
+                          className="px-3.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-bold border border-purple-500/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                          title="فتح كشف حساب عمولات الإحالة والطباعة"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>كشف حساب الإحالة</span>
+                        </button>
+                      )}
 
                       <button
                         onClick={() => toggleExpand(referrer.id)}
@@ -1570,14 +1584,16 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
                                             <span>تفصيل العقود ({summary.contractsCount})</span>
                                             {isContractsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                                           </button>
-                                          <button
-                                            onClick={() => openEditModal(child)}
-                                            className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-[10.5px] border border-amber-500/30 inline-flex items-center gap-1 transition-all"
-                                            title="تعديل نسبة العمولة أو بيانات المستثمر"
-                                          >
-                                            <Edit3 className="w-3 h-3 text-amber-400" />
-                                            <span>تعديل</span>
-                                          </button>
+                                          {hasPermission('REFERRALS_MANAGE') && (
+                                            <button
+                                              onClick={() => openEditModal(child)}
+                                              className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-[10.5px] border border-amber-500/30 inline-flex items-center gap-1 transition-all cursor-pointer"
+                                              title="تعديل نسبة العمولة أو بيانات المستثمر"
+                                            >
+                                              <Edit3 className="w-3 h-3 text-amber-400" />
+                                              <span>تعديل</span>
+                                            </button>
+                                          )}
                                         </div>
                                       </td>
                                     </tr>
@@ -1757,14 +1773,16 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
                                 <span>تفصيل العقود ({summary.contractsCount})</span>
                                 {isContractsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                               </button>
-                              <button
-                                onClick={() => openEditModal(inv)}
-                                className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-[11px] border border-amber-500/30 inline-flex items-center gap-1 transition-all"
-                                title="تعديل نسبة العمولة أو بيانات المستثمر"
-                              >
-                                <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                                <span>تعديل</span>
-                              </button>
+                              {hasPermission('REFERRALS_MANAGE') && (
+                                <button
+                                  onClick={() => openEditModal(inv)}
+                                  className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-[11px] border border-amber-500/30 inline-flex items-center gap-1 transition-all cursor-pointer"
+                                  title="تعديل نسبة العمولة أو بيانات المستثمر"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+                                  <span>تعديل</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2491,6 +2509,8 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
           allTransactions={store.transactions}
           investorsList={store.investors}
           walletsList={store.wallets}
+          contracts={store.contracts}
+          store={store}
         />
       )}
 
@@ -2682,6 +2702,8 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
             setSelectedWithdrawReceipt(null);
           }}
           receipt={selectedWithdrawReceipt}
+          companyProfile={store.companyProfile}
+          store={store}
         />
       )}
     </div>

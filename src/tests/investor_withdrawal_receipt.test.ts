@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getNextInvestorWithdrawalReceiptNumber } from '@/utils/receiptNumbering';
 import { SimulationStore } from '@/services/simulation';
 import { tafqeetIQD } from '@/utils/tafqeet';
@@ -203,4 +205,67 @@ test('SimulationStore.withdrawInvestorFunds Lifecycle and Receipt Generation', a
     const text2 = tafqeetIQD(2500000);
     assert.ok(text2.includes('مليونان') || text2.includes('مليونين') || text2.includes('خمسمائة ألف'));
   });
+});
+
+test('InvestorWithdrawalReceiptModal omits removed extra texts from print and preview', () => {
+  const modalPath = path.join(
+    process.cwd(),
+    'src/components/common/InvestorWithdrawalReceiptModal.tsx'
+  );
+  const src = fs.readFileSync(modalPath, 'utf8');
+
+  assert.ok(
+    !src.includes('النسخة الأصلية المعتمدة (A5)'),
+    'Single-copy A5 print must not include "النسخة الأصلية المعتمدة (A5)"'
+  );
+  assert.ok(
+    !src.includes('footer-strip') &&
+      !src.includes('AUTH-WTH-') &&
+      !src.includes('سند صرف نقدي معتمد صادر من المنظومة المحاسبية') &&
+      !src.includes('سند رسمي معتمد صادر من'),
+    'Printed receipt and preview must not include the footer strip or AUTH-WTH barcode'
+  );
+
+  const printSectionMatch = src.match(/const generateReceiptHTML[\s\S]*?const handlePrint/);
+  assert.ok(printSectionMatch, 'generateReceiptHTML block should exist');
+  assert.ok(
+    !printSectionMatch[0].includes('amount-words') && !printSectionMatch[0].includes('فقط وقدره:'),
+    'Printed receipt HTML must not include the "فقط وقدره:" amount-words line'
+  );
+
+  const previewSectionMatch = src.match(/A5 VISUAL PREVIEW CONTAINER[\s\S]*?Modal Bottom Actions Footer/);
+  assert.ok(previewSectionMatch, 'Visual preview block should exist');
+  assert.ok(
+    !previewSectionMatch[0].includes('فقط وقدره:'),
+    'Visual preview must not include the "فقط وقدره:" line'
+  );
+
+  // Verify signature order (الإدارة -> أمين الصندوق -> المستلم) and 2cm top spacing
+  const printSigsMatch = printSectionMatch[0].match(/<div class="signatures-wrapper">[\s\S]*?<\/div>\s*<\/div>/);
+  assert.ok(printSigsMatch, 'Print signatures-wrapper block should exist');
+  const printSigs = printSigsMatch[0];
+  const idxAdminPrint = printSigs.indexOf('<span class="sig-title">الإدارة</span>');
+  const idxCashierPrint = printSigs.indexOf('<span class="sig-title">أمين الصندوق</span>');
+  const idxRecipientPrint = printSigs.indexOf('<span class="sig-title">المستلم</span>');
+  assert.ok(
+    idxAdminPrint !== -1 && idxCashierPrint !== -1 && idxRecipientPrint !== -1 &&
+      idxAdminPrint < idxCashierPrint && idxCashierPrint < idxRecipientPrint,
+    'Print signatures must be ordered: الإدارة -> أمين الصندوق -> المستلم'
+  );
+  assert.ok(
+    src.includes('padding-top: 20mm;'),
+    'Print signatures-wrapper must have 20mm (2cm) top spacing for signatures'
+  );
+
+  const previewSigsMatch = previewSectionMatch[0].match(/\{\/\* Signatures \*\/\}[\s\S]*$/);
+  assert.ok(previewSigsMatch, 'Preview signatures block should exist');
+  const previewSigs = previewSigsMatch[0];
+  const idxAdminPreview = previewSigs.indexOf('>الإدارة<');
+  const idxCashierPreview = previewSigs.indexOf('>أمين الصندوق<');
+  const idxRecipientPreview = previewSigs.indexOf('>المستلم<');
+  assert.ok(
+    idxAdminPreview !== -1 && idxCashierPreview !== -1 && idxRecipientPreview !== -1 &&
+      idxAdminPreview < idxCashierPreview && idxCashierPreview < idxRecipientPreview,
+    'Preview signatures must be ordered: الإدارة -> أمين الصندوق -> المستلم'
+  );
 });

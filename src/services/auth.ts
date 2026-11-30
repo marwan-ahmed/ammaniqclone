@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut as firebaseSignOut,
+  updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
 
@@ -88,6 +89,13 @@ export const registerWithEmail = async (
 
   try {
     const userCred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
+    if (fullName.trim()) {
+      try {
+        await updateProfile(userCred.user, { displayName: fullName.trim() });
+      } catch (profileErr) {
+        console.warn('Could not update Firebase user displayName:', profileErr);
+      }
+    }
     return {
       success: true,
       user: userCred.user,

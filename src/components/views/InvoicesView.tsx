@@ -43,7 +43,7 @@ import {
   Hash
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
-import { DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { escapeReportHtml, getCompanyInitial, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 import { InstallmentContract, InstallmentScheduleItem, LedgerTransaction } from '@/types/finance';
 import {
   ContractDocumentHubModal,
@@ -66,6 +66,7 @@ import {
 } from '@/utils/installmentDates';
 import { evaluateBorrowerCredit } from '@/utils/creditScore';
 import { getCapitalInvestors } from '@/utils/investorSelectors';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface InvoicesViewProps {
   store: SimulationStore;
@@ -79,6 +80,7 @@ interface InvoicesViewProps {
     quantity?: number;
   }) => any;
   onPaySchedule?: (contractId: string, scheduleId: string, customPaidAmountIQD?: number, paidDate?: string) => any;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type ViewTab = 'CONTRACTS' | 'INVOICES_LOG';
@@ -145,8 +147,15 @@ function tafqeetIQD(n: number): string {
   }
 }
 
-export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContract, onPaySchedule }) => {
-  const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
+export const InvoicesView: React.FC<InvoicesViewProps> = ({
+  store,
+  onCreateContract,
+  onPaySchedule,
+  hasPermission: propHasPermission,
+}) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
+  const profile = normalizeCompanyReportProfile(store.companyProfile);
   const { lockAll, unlockedItemIds, isPrivacyActive } = usePrivacy();
   const capitalInvestors = getCapitalInvestors(store.investors);
   // Main View Switcher
@@ -589,6 +598,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
 
   // Helper to open the New Contract Modal with the best initial investor that owns items
   const handleOpenNewContractModal = () => {
+    if (!hasPermission('CONTRACTS_CREATE')) {
+      showNotification('عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة', 'error');
+      return;
+    }
     let defaultInvestorId = store.investors[0]?.id || 'COMPANY_MAIN';
 
     // Find first investor or company with available stock
@@ -653,6 +666,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
       showNotification('الدفعة المقدمة لا يمكن أن تتجاوز سعر تكلفة البضاعة الأصلي', 'error');
       return;
     }
+    if (!hasPermission('CONTRACTS_CREATE')) {
+      showNotification('عذراً، لا تملك صلاحية إصدار وتوقيع عقود التقسيط الجديدة', 'error');
+      return;
+    }
+
     if (contractFormData.totalSalePriceIQD <= 0) {
       showNotification('يرجى إدخال سعر بيع بالتقسيط صحيح', 'error');
       return;
@@ -708,6 +726,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
 
   // Pay schedule inside Full Schedules Modal
   const handlePayScheduleAction = async (contractId: string, scheduleId: string, customPaidAmountIQD?: number, paidDate?: string) => {
+    if (!hasPermission('INSTALLMENTS_PAY')) {
+      showNotification('عذراً، لا تملك صلاحية تحصيل وتسديد الأقساط', 'error');
+      return;
+    }
     if (payingScheduleId === scheduleId) return;
     setPayingScheduleId(scheduleId);
     try {
@@ -762,7 +784,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
     const invoiceItem = getInvoiceTableItem(c);
 
     let csvContent = '\uFEFF';
-    csvContent += `نظام أمان للتقسيط - فاتورة بيع رسمية\n`;
+    csvContent += `${profile.companyName} - فاتورة بيع رسمية\n`;
+    if (profile.companyAddress || profile.companyPhone) {
+      csvContent += `${[profile.companyAddress, profile.companyPhone ? `الهاتف: ${profile.companyPhone}` : ''].filter(Boolean).join(' - ')}\n`;
+    }
     csvContent += `رقم الفاتورة,${invoiceNo}\n`;
     csvContent += `نوع الفاتورة,اقساط\n`;
     csvContent += `التاريخ,${c.startDate}\n`;
@@ -807,7 +832,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
         </style>
       </head>
       <body>
-        <h2>نظام أمان للتقسيط</h2>
+        <h2>${escapeReportHtml(profile.companyName)}</h2>
+        ${
+          profile.companyAddress || profile.companyPhone || profile.companyActivity
+            ? `<p>${[
+                profile.companyAddress ? escapeReportHtml(profile.companyAddress) : '',
+                profile.companyPhone ? `الهاتف: ${escapeReportHtml(profile.companyPhone)}` : '',
+                profile.companyActivity ? escapeReportHtml(profile.companyActivity) : '',
+              ]
+                .filter(Boolean)
+                .join(' | ')}</p>`
+            : ''
+        }
         <h3>فاتورة بيع رقم: ${invoiceNo}</h3>
         <table>
           <tr><th>اسم العميل</th><td>${c.borrowerName}</td><th>نوع الفاتورة</th><td>اقساط</td></tr>
@@ -863,7 +899,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
     const invoiceNo = getInvoiceNumber(c);
     const receiptNo = getReceiptNumber(sch, c, store);
     let csvContent = '\uFEFF';
-    csvContent += `نظام أمان للتقسيط - وصل تسديد قسط\n`;
+    csvContent += `${profile.companyName} - وصل تسديد قسط\n`;
+    if (profile.companyAddress || profile.companyPhone) {
+      csvContent += `${[profile.companyAddress, profile.companyPhone ? `الهاتف: ${profile.companyPhone}` : ''].filter(Boolean).join(' - ')}\n`;
+    }
     csvContent += `رقم الوصل,${receiptNo}\n`;
     csvContent += `التاريخ,${sch.paidDate || new Date().toISOString().split('T')[0]}\n`;
     csvContent += `استلمت من,${c.borrowerName}\n`;
@@ -899,7 +938,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
         </style>
       </head>
       <body>
-        <h2>نظام أمان للتقسيط - وصل تسديد قسط</h2>
+        <h2>${escapeReportHtml(profile.companyName)} - وصل تسديد قسط</h2>
+        ${
+          profile.companyAddress || profile.companyPhone
+            ? `<p>${[
+                profile.companyAddress ? escapeReportHtml(profile.companyAddress) : '',
+                profile.companyPhone ? `الهاتف: ${escapeReportHtml(profile.companyPhone)}` : '',
+              ]
+                .filter(Boolean)
+                .join(' | ')}</p>`
+            : ''
+        }
         <table>
           <tr><th>رقم الوصل</th><td>${receiptNo}</td><th>التاريخ</th><td>${sch.paidDate || new Date().toISOString().split('T')[0]}</td></tr>
           <tr><th>استلمت من</th><td colspan="3">${c.borrowerName}</td></tr>
@@ -928,7 +977,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
     const totalRemaining = contract.totalSalePriceIQD - totalPaid;
 
     let csvContent = '\uFEFF';
-    csvContent += `نظام أمان للتقسيط - جدول الأقساط الرسمية\n`;
+    csvContent += `${profile.companyName} - جدول الأقساط الرسمية\n`;
+    if (profile.companyAddress || profile.companyPhone) {
+      csvContent += `${[profile.companyAddress, profile.companyPhone ? `الهاتف: ${profile.companyPhone}` : ''].filter(Boolean).join(' - ')}\n`;
+    }
     csvContent += `رقم العقد,${getContractNumber(contract)}\n`;
     csvContent += `اسم العميل,${contract.borrowerName}\n`;
     csvContent += `العنوان,${borrower?.city || 'سامراء'}\n`;
@@ -979,7 +1031,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
         </style>
       </head>
       <body>
-        <div className="header-box">نظام أمان للتقسيط - جدول الأقساط</div>
+        <div class="header-box">${escapeReportHtml(profile.companyName)} - جدول الأقساط</div>
+        ${
+          profile.companyAddress || profile.companyPhone
+            ? `<p style="text-align: center; font-size: 11px;">${[
+                profile.companyAddress ? escapeReportHtml(profile.companyAddress) : '',
+                profile.companyPhone ? `الهاتف: ${escapeReportHtml(profile.companyPhone)}` : '',
+              ]
+                .filter(Boolean)
+                .join(' | ')}</p>`
+            : ''
+        }
         <table>
           <tr>
             <th>اسم العميل</th><td>${contract.borrowerName}</td>
@@ -1141,31 +1203,35 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
 
         <div className="flex items-center gap-3 w-full lg:w-auto justify-end">
           {/* Manual Numbering Reset Action Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setNumberingPasscode('');
-              setNumberingMsg(null);
-              setIsNumberingModalOpen(true);
-            }}
-            title="تصفير دورة الترقيم لبدء أرقام العقود والفواتير والوصولات القادمة من رقم 1"
-            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 hover:text-amber-300 border border-amber-500/20 text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">تصفير دورة الترقيم</span>
-          </button>
+          {hasPermission('SETTINGS_MANAGE') && (
+            <button
+              type="button"
+              onClick={() => {
+                setNumberingPasscode('');
+                setNumberingMsg(null);
+                setIsNumberingModalOpen(true);
+              }}
+              title="تصفير دورة الترقيم لبدء أرقام العقود والفواتير والوصولات القادمة من رقم 1"
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 hover:text-amber-300 border border-amber-500/20 text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">تصفير دورة الترقيم</span>
+            </button>
+          )}
 
           {/* Reusable Privacy Toggle Button */}
           <PrivacyToggleButton />
 
-          {/* New Contract Button */}
-          <button
-            onClick={handleOpenNewContractModal}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-blue-500/10 active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إنشاء عقد تقسيط جديد</span>
-          </button>
+          {/* New Contract Button - Strictly requires CONTRACTS_CREATE */}
+          {hasPermission('CONTRACTS_CREATE') && (
+            <button
+              onClick={handleOpenNewContractModal}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-blue-500/10 active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إنشاء عقد تقسيط جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1609,36 +1675,42 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
                         </button>
 
                         {/* 3-in-1 Document Hub Modal */}
-                        <button
-                          onClick={() => setSelectedContractForHub(c)}
-                          className="px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-indigo-500/30 shadow-sm"
-                          title="فتح مركز الوثائق الموحد: الفاتورة، العقد، وجدول الأقساط"
-                        >
-                          <Layers className="w-4 h-4 text-indigo-400" />
-                          <span>مركز الوثائق (3 في 1)</span>
-                        </button>
+                        {hasPermission('CONTRACTS_PRINT') && (
+                          <button
+                            onClick={() => setSelectedContractForHub(c)}
+                            className="px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-indigo-500/30 shadow-sm"
+                            title="فتح مركز الوثائق الموحد: الفاتورة، العقد، وجدول الأقساط"
+                          >
+                            <Layers className="w-4 h-4 text-indigo-400" />
+                            <span>مركز الوثائق (3 في 1)</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
                         {/* Printable Official Sales Invoice Button */}
-                        <button
-                          onClick={() => setSelectedContractForInvoice(c)}
-                          className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-emerald-400 border border-slate-700/80 transition-all flex items-center gap-1 text-xs"
-                          title="طباعة فاتورة البيع الرسمية (A4 Portrait)"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">فاتورة A4</span>
-                        </button>
+                        {hasPermission('CONTRACTS_PRINT') && (
+                          <button
+                            onClick={() => setSelectedContractForInvoice(c)}
+                            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-emerald-400 border border-slate-700/80 transition-all flex items-center gap-1 text-xs"
+                            title="طباعة فاتورة البيع الرسمية (A4 Portrait)"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">فاتورة A4</span>
+                          </button>
+                        )}
 
                         {/* Printable Official Landscape A4 Schedule Button */}
-                        <button
-                          onClick={() => setSelectedContractForOfficialLandscape(c)}
-                          className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-amber-400 border border-slate-700/80 transition-all flex items-center gap-1 text-xs"
-                          title="طباعة جدول الأقساط (A4 Landscape)"
-                        >
-                          <TableIcon className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">جدول بالعرض</span>
-                        </button>
+                        {hasPermission('CONTRACTS_PRINT') && (
+                          <button
+                            onClick={() => setSelectedContractForOfficialLandscape(c)}
+                            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-amber-400 border border-slate-700/80 transition-all flex items-center gap-1 text-xs"
+                            title="طباعة جدول الأقساط (A4 Landscape)"
+                          >
+                            <TableIcon className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">جدول بالعرض</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1771,27 +1843,33 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
                               >
                                 <ArrowRightLeft className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                onClick={() => setSelectedContractForHub(c)}
-                                className="p-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-400 border border-indigo-500/30 transition-colors"
-                                title="مركز الوثائق (3 في 1)"
-                              >
-                                <Layers className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => setSelectedContractForInvoice(c)}
-                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 transition-colors"
-                                title="طباعة فاتورة البيع A4"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => setSelectedContractForOfficialLandscape(c)}
-                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 transition-colors"
-                                title="طباعة جدول الأقساط بالعرض"
-                              >
-                                <TableIcon className="w-3.5 h-3.5" />
-                              </button>
+                              {hasPermission('CONTRACTS_PRINT') && (
+                                <button
+                                  onClick={() => setSelectedContractForHub(c)}
+                                  className="p-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-400 border border-indigo-500/30 transition-colors"
+                                  title="مركز الوثائق (3 في 1)"
+                                >
+                                  <Layers className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {hasPermission('CONTRACTS_PRINT') && (
+                                <button
+                                  onClick={() => setSelectedContractForInvoice(c)}
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 transition-colors"
+                                  title="طباعة فاتورة البيع A4"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {hasPermission('CONTRACTS_PRINT') && (
+                                <button
+                                  onClick={() => setSelectedContractForOfficialLandscape(c)}
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 transition-colors"
+                                  title="طباعة جدول الأقساط بالعرض"
+                                >
+                                  <TableIcon className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2009,9 +2087,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
                     {/* Left Brand Logo Box */}
                     <div className="text-left flex flex-col items-end">
                       <div className="w-14 h-14 bg-black text-white font-black rounded-xl flex items-center justify-center text-3xl shadow-md border-2 border-black">
-                        أ
+                        {getCompanyInitial(profile.companyName)}
                       </div>
-                      <span className="text-xs font-black tracking-widest text-black mt-1.5 uppercase">أمان للتقسيط</span>
+                      <span className="text-[11px] font-black text-black mt-1.5 max-w-[160px] text-left leading-tight">{profile.companyName}</span>
                     </div>
                   </div>
 
@@ -2333,7 +2411,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
                   {/* Document Footer */}
                   <div className="flex items-center justify-between text-[10px] text-gray-700 pt-3 border-t border-black font-mono">
                     <span>صفحة 1 من 1</span>
-                    <span>تم التوليد بواسطة نظام أمان للتقسيط - {formatDate(new Date())}</span>
+                    <span>تم التوليد بواسطة {profile.companyName} - {formatDate(new Date())}</span>
                   </div>
                 </div>
               </div>
@@ -2984,38 +3062,46 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
                         </div>
 
                         {!isPaid && (
-                          <button
-                            onClick={() => {
-                              setPayingTarget({
-                                contract: selectedContractForSchedules,
-                                schedule: sch,
-                              });
-                              setPaymentInputAmount(sch.amountIQD.toString());
-                              setPaymentDate(new Date().toISOString().split('T')[0]);
-                            }}
-                            disabled={payingScheduleId === sch.id}
-                            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-xs transition-all shadow-md active:scale-95 flex items-center gap-1.5"
-                          >
-                            {payingScheduleId === sch.id ? (
-                              <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" />
-                                <span>جاري السداد...</span>
-                              </>
-                            ) : (
-                              <span>سداد القسط</span>
-                            )}
-                          </button>
+                          hasPermission('INSTALLMENTS_PAY') ? (
+                            <button
+                              onClick={() => {
+                                setPayingTarget({
+                                  contract: selectedContractForSchedules,
+                                  schedule: sch,
+                                });
+                                setPaymentInputAmount(sch.amountIQD.toString());
+                                setPaymentDate(new Date().toISOString().split('T')[0]);
+                              }}
+                              disabled={payingScheduleId === sch.id}
+                              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-xs transition-all shadow-md active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                            >
+                              {payingScheduleId === sch.id ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" />
+                                  <span>جاري السداد...</span>
+                                </>
+                              ) : (
+                                <span>سداد القسط</span>
+                              )}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 px-2.5 py-1 rounded-lg bg-slate-800/40 border border-slate-700/40">
+                              غير مسدد
+                            </span>
+                          )
                         )}
 
                         {isPaid && (
                           <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => setSelectedScheduleForReceipt({ contract: selectedContractForSchedules, schedule: sch })}
-                              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-amber-500/40"
-                            >
-                              <Receipt className="w-3.5 h-3.5 text-amber-400" />
-                              <span>وصل التسديد الرسمية (A5)</span>
-                            </button>
+                            {(hasPermission('INSTALLMENTS_PAY') || hasPermission('CONTRACTS_PRINT')) && (
+                              <button
+                                onClick={() => setSelectedScheduleForReceipt({ contract: selectedContractForSchedules, schedule: sch })}
+                                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-amber-500/40 cursor-pointer"
+                              >
+                                <Receipt className="w-3.5 h-3.5 text-amber-400" />
+                                <span>وصل التسديد الرسمية (A5)</span>
+                              </button>
+                            )}
                             <div className="w-8 h-8 rounded-full bg-emerald-500/10 text-emerald-400 flex items-center justify-center border border-emerald-500/20">
                               <Check className="w-4 h-4" />
                             </div>
@@ -3469,9 +3555,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ store, onCreateContr
               {/* Left Brand Logo Box */}
               <div className="text-left flex flex-col items-end">
                 <div className="w-10 h-10 bg-black text-white font-black rounded-lg flex items-center justify-center text-lg shadow-sm">
-                  أ
+                  {getCompanyInitial(profile.companyName)}
                 </div>
-                <span className="text-[10px] font-bold tracking-widest text-black mt-0.5">أمان للتقسيط</span>
+                <span className="text-[9.5px] font-bold text-black mt-0.5 max-w-[130px] text-left leading-tight">{profile.companyName}</span>
               </div>
             </div>
 

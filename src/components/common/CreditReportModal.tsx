@@ -705,7 +705,7 @@ export const CreditReportModal: React.FC<CreditReportModalProps> = ({
             {/* Official Legal Declaration & Signatures */}
             <div className="pt-4 border-t-2 border-slate-900 text-xs">
               <p className="text-[10px] text-slate-600 leading-relaxed text-center mb-6">
-                «تم تدقيق واحتساب مؤشرات هذا الكشف استناداً إلى سجلات الأقساط، التزامات الدخل (DTI)، الكفلاء الموثقين، وتاريخ السداد وفق قواعد الرقابة الائتمانية لشركة أمان، ويُعد وثيقة رقابية استشارية لتحديد السقوف وحماية رأس المال»
+                «تم تدقيق واحتساب مؤشرات هذا الكشف استناداً إلى سجلات الأقساط، التزامات الدخل (DTI)، الكفلاء الموثقين، وتاريخ السداد وفق قواعد الرقابة الائتمانية لـ {profile.companyName}، ويُعد وثيقة رقابية استشارية لتحديد السقوف وحماية رأس المال»
               </p>
 
               <div className="grid grid-cols-4 gap-4 text-center items-end">

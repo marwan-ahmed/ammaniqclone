@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { tafqeetIQD } from '@/utils/tafqeet';
 import { formatTime } from '@/utils/formatters';
-import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE, escapeReportHtml, resolveCompanyReportProfile } from '@/utils/printReportHeader';
+import { formatDepositReceiptNo } from '@/utils/receiptNumbering';
 
 export interface DepositReceiptData {
   referenceNo: string;
@@ -44,7 +45,7 @@ interface DepositReceiptModalProps {
   onClose: () => void;
   receipt: DepositReceiptData | null;
   companyProfile?: CompanyReportProfile;
-  store?: any;
+  store?: { companyProfile?: CompanyReportProfile } | null;
 }
 
 export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
@@ -55,19 +56,9 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
   store
 }) => {
   const profile: CompanyReportProfile = useMemo(() => {
-    if (companyProfile) return companyProfile;
-    if (store?.companyProfile) return store.companyProfile;
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('aman_finance_live_cache');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.companyProfile) return parsed.companyProfile;
-        }
-      } catch {}
-    }
-    return DEFAULT_COMPANY_REPORT_PROFILE;
-  }, [companyProfile, store?.companyProfile]);
+    if (!isOpen) return DEFAULT_COMPANY_REPORT_PROFILE;
+    return resolveCompanyReportProfile(companyProfile, store?.companyProfile);
+  }, [companyProfile, store?.companyProfile, isOpen]);
 
   const [copied, setCopied] = useState(false);
 
@@ -84,6 +75,7 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
 
   const formattedAmount = receipt.amountIQD.toLocaleString('en-US');
   const tafqeetText = tafqeetIQD(receipt.amountIQD);
+  const displayReceiptNo = formatDepositReceiptNo(receipt.referenceNo);
   const timeFormatted =
     receipt.time ||
     formatTime(new Date(), {
@@ -116,9 +108,10 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
     const text = `
 📜 *سند إيداع وقبض رأس مال - ${profile.companyName}*
 ━━━━━━━━━━━━━━━━━━━━
-▫️ *رقم السند:* ${receipt.referenceNo}
+▫️ *رقم السند:* ${displayReceiptNo}
 ▫️ *التاريخ والوقت:* ${dateFormatted} | ${timeFormatted}
 ▫️ *المودع / الجهة:* ${depositorDisplay}
+▫️ *طريقة الدفع:* نقداً
 ▫️ *الصندوق المستفيد:* ${receipt.walletName}
 ▫️ *مبلغ الإيداع:* ${formattedAmount} د.ع
 ▫️ *التفقيط:* ${tafqeetText}
@@ -134,34 +127,35 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
   };
 
   // Generate HTML for a single receipt copy
-  const generateReceiptHTML = (copyLabel: string = 'النسخة الأصلية (المودع)') => {
+  const generateReceiptHTML = () => {
     return `
       <div class="receipt-box">
         <!-- Header Strip -->
         <div class="receipt-header">
           <div class="header-right">
-            <h2 class="company-title">${profile.companyName}</h2>
-            <p class="company-sub">${profile.companyActivity}</p>
-            <p class="company-contact">العنوان: ${profile.companyAddress}${profile.companyPhone ? ` | هاتف الحسابات: ${profile.companyPhone}` : ''}</p>
+            <h2 class="company-title">${escapeReportHtml(profile.companyName)}</h2>
+            ${profile.companyActivity ? `<p class="company-sub">${escapeReportHtml(profile.companyActivity)}</p>` : ''}
+            ${
+              profile.companyAddress || profile.companyPhone
+                ? `<p class="company-contact">${[
+                    profile.companyAddress ? `العنوان: ${escapeReportHtml(profile.companyAddress)}` : '',
+                    profile.companyPhone ? `هاتف الحسابات: ${escapeReportHtml(profile.companyPhone)}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' | ')}</p>`
+                : ''
+            }
           </div>
           <div class="header-center">
             <div class="voucher-badge">
               <span class="badge-title">سند قبض نقدي / إيداع رأس مال</span>
-              <span class="badge-sub">CAPITAL DEPOSIT RECEIPT</span>
             </div>
-            <div class="copy-note">${copyLabel}</div>
           </div>
           <div class="header-left">
-            <div class="meta-row"><span class="meta-lbl">رقم السند:</span> <strong class="meta-val mono">${receipt.referenceNo}</strong></div>
+            <div class="meta-row"><span class="meta-lbl">رقم السند:</span> <strong class="meta-val mono">${displayReceiptNo}</strong></div>
             <div class="meta-row"><span class="meta-lbl">التاريخ:</span> <span class="meta-val mono">${dateFormatted}</span></div>
             <div class="meta-row"><span class="meta-lbl">الوقت:</span> <span class="meta-val mono">${timeFormatted}</span></div>
           </div>
-        </div>
-
-        <!-- Verification Banner -->
-        <div class="status-strip">
-          <span>✓ سند مالي رسمي مقيد ومطابق دفترياً وموثق برمجياً في قاعدة البيانات</span>
-          <span class="mono">VERIFIED TRANSACTION</span>
         </div>
 
         <!-- Details Grid -->
@@ -170,13 +164,11 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             <td class="lbl-col" style="width: 20%;">استلمنا من السيد / الجهة:</td>
             <td class="val-col highlight-text" style="width: 45%;">${depositorDisplay}</td>
             <td class="lbl-col" style="width: 15%;">طريقة الدفع:</td>
-            <td class="val-col" style="width: 20%;">${receipt.paymentMethod || 'نقداً (صندوق كاش)'}</td>
+            <td class="val-col" style="width: 20%;">نقداً</td>
           </tr>
           <tr>
             <td class="lbl-col">لحساب الصندوق المالي:</td>
-            <td class="val-col font-bold">${receipt.walletName} (${receipt.ownerType === 'COMPANY' ? 'صندوق الشركة العام' : 'محفظة مستثمر مستقلة'})</td>
-            <td class="lbl-col">رقم الحساب:</td>
-            <td class="val-col mono">${receipt.walletId}</td>
+            <td class="val-col font-bold" colspan="3">${receipt.walletName} (${receipt.ownerType === 'COMPANY' ? 'صندوق الشركة العام' : 'محفظة مستثمر مستقلة'})</td>
           </tr>
           <tr>
             <td class="lbl-col">مبلغ الإيداع بالأرقام:</td>
@@ -210,13 +202,8 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
           </div>
         </div>
 
-        <!-- Footer Signatures & Disclaimer -->
+        <!-- Footer Signatures -->
         <div class="receipt-footer">
-          <div class="legal-notice">
-            <p>• الخطأ والسهو مرجوع للطرفين. يعتبر هذا الوصل سنداً مالياً رسمياً لإثبات استلام النقدية وإيداعها.</p>
-            <p>• منظم السند: قسم الحسابات والمالية (${receipt.recordedBy || 'المحاسب المسؤول'})</p>
-          </div>
-
           <div class="signatures-grid">
             <div class="sig-box">
               <span>توقيع المودع / المسلّم:</span>
@@ -227,14 +214,9 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
               <div class="sig-line">...................................</div>
             </div>
             <div class="sig-box seal-area">
-              <span>ختم واعتماد الإدارة المالية:</span>
+              <span>الادارة: احمد اياد ابراهيم</span>
               <div class="sig-line">...................................</div>
             </div>
-          </div>
-
-          <div class="barcode-strip">
-            <span class="barcode mono">||| |||| | ||||| || |||| |||</span>
-            <span class="barcode-text mono">AUTH-${receipt.referenceNo}-${Date.now().toString().slice(-4)}</span>
           </div>
         </div>
       </div>
@@ -269,14 +251,14 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
       copies === 2
         ? `
           <div class="two-copies-page">
-            ${generateReceiptHTML('نسخة المودع / المستثمر (Original)')}
+            ${generateReceiptHTML()}
             <div class="cut-divider">
               <span>✂----------------- خط قطع أصولي بين النسختين -----------------✂</span>
             </div>
-            ${generateReceiptHTML('نسخة الحسابات والإدارة (Accounting Copy)')}
+            ${generateReceiptHTML()}
           </div>
         `
-        : generateReceiptHTML('النسخة الأصلية المعتمدة');
+        : generateReceiptHTML();
 
     doc.open();
     doc.write(`
@@ -373,19 +355,6 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             font-weight: 900;
             color: #0f172a;
           }
-          .badge-sub {
-            display: block;
-            font-size: 7.5px;
-            letter-spacing: 1px;
-            color: #475569;
-            font-weight: bold;
-          }
-          .copy-note {
-            font-size: 8.5px;
-            font-weight: bold;
-            color: #0284c7;
-            margin-top: 3px;
-          }
           .header-left {
             flex: 1;
             text-align: left;
@@ -407,18 +376,6 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
           .meta-val {
             font-weight: bold;
             color: #0f172a;
-          }
-          .status-strip {
-            background: #ecfdf5;
-            border: 1px solid #a7f3d0;
-            color: #065f46;
-            font-size: 8.5px;
-            font-weight: bold;
-            padding: 3px 8px;
-            border-radius: 4px;
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 8px;
           }
           .details-table {
             width: 100%;
@@ -500,13 +457,7 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
           }
           .receipt-footer {
             border-top: 1px solid #cbd5e1;
-            padding-top: 6px;
-          }
-          .legal-notice {
-            font-size: 8px;
-            color: #64748b;
-            margin-bottom: 8px;
-            line-height: 1.3;
+            padding-top: 20mm;
           }
           .signatures-grid {
             display: flex;
@@ -529,20 +480,6 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             margin-top: 14px;
             color: #94a3b8;
             font-size: 8px;
-          }
-          .barcode-strip {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-top: 1px dotted #e2e8f0;
-            padding-top: 4px;
-            font-size: 8px;
-            color: #64748b;
-          }
-          .barcode {
-            font-size: 11px;
-            letter-spacing: 2px;
-            font-weight: bold;
           }
         </style>
       </head>
@@ -608,8 +545,19 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b-2 border-slate-900 pb-3">
               <div>
                 <h2 className="text-base font-black text-slate-900">{profile.companyName}</h2>
-                <p className="text-[11px] font-bold text-slate-700">{profile.companyActivity}</p>
-                <p className="text-[10px] text-slate-500">{profile.companyAddress}{profile.companyPhone ? ` • هاتف الحسابات: ${profile.companyPhone}` : ''}</p>
+                {profile.companyActivity && (
+                  <p className="text-[11px] font-bold text-slate-700">{profile.companyActivity}</p>
+                )}
+                {(profile.companyAddress || profile.companyPhone) && (
+                  <p className="text-[10px] text-slate-500">
+                    {[
+                      profile.companyAddress,
+                      profile.companyPhone ? `هاتف الحسابات: ${profile.companyPhone}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </p>
+                )}
               </div>
 
               <div className="text-center sm:text-left bg-slate-100 p-2.5 rounded-xl border border-slate-300 w-full sm:w-auto">
@@ -617,19 +565,10 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
                   سند قبض نقدي / إيداع رأس مال
                 </span>
                 <div className="text-[10px] font-mono font-bold text-slate-700 mt-1 flex sm:flex-col justify-between sm:justify-start">
-                  <span>سند رقم: <strong className="text-slate-950 font-black">{receipt.referenceNo}</strong></span>
+                  <span>سند رقم: <strong className="text-slate-950 font-black">{displayReceiptNo}</strong></span>
                   <span className="sm:mt-0.5">{dateFormatted} | {timeFormatted}</span>
                 </div>
               </div>
-            </div>
-
-            {/* Status Strip */}
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-1.5 rounded-lg flex items-center justify-between text-[11px] font-bold">
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                سند رسمي معتمد ومقيد في سجل الحسابات المالية
-              </span>
-              <span className="font-mono text-[10px] text-emerald-700">AUTH: VERIFIED</span>
             </div>
 
             {/* Main Details Table */}
@@ -661,8 +600,8 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
                 </div>
 
                 <div className="sm:text-left bg-white px-3 py-1.5 rounded-lg border border-emerald-200">
-                  <span className="text-[10px] text-slate-500 block font-semibold">طريقة التحصيل:</span>
-                  <span className="font-bold text-slate-800 text-[11px]">{receipt.paymentMethod || 'نقداً (صندوق كاش)'}</span>
+                  <span className="text-[10px] text-slate-500 block font-semibold">طريقة الدفع:</span>
+                  <span className="font-bold text-slate-800 text-[11px]">نقداً</span>
                 </div>
               </div>
 
@@ -698,12 +637,7 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             </div>
 
             {/* Signatures & Stamps */}
-            <div className="pt-2 border-t border-slate-200 space-y-3">
-              <div className="flex justify-between text-[9px] text-slate-500 font-medium">
-                <span>الخطأ والسهو مرجوع للطرفين</span>
-                <span>منظم السند: قسم الحسابات والمالية</span>
-              </div>
-
+            <div className="pt-16 border-t border-slate-200 space-y-3">
               <div className="grid grid-cols-3 gap-2 text-center text-[10px] text-slate-700 font-bold">
                 <div className="p-2 border border-slate-200 rounded-lg bg-slate-50/50">
                   <span>توقيع المودع:</span>
@@ -714,7 +648,7 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
                   <div className="h-8 border-b border-dotted border-slate-400 mt-2" />
                 </div>
                 <div className="p-2 border border-slate-200 rounded-lg bg-slate-50/50">
-                  <span>ختم الإدارة المالية:</span>
+                  <span>الادارة: احمد اياد ابراهيم</span>
                   <div className="h-8 border-b border-dotted border-slate-400 mt-2" />
                 </div>
               </div>

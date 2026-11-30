@@ -43,18 +43,22 @@ import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { getCapitalInvestors } from '@/utils/investorSelectors';
 import { getContractNumber } from '@/components/common/ContractDocumentHubModal';
-import { DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { escapeReportHtml, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface ReportsViewProps {
   store: SimulationStore;
+  hasPermission?: (permission: string) => boolean;
 }
 
 type TabType = 'pnl' | 'investors' | 'installments' | 'transactions' | 'general_withdrawals';
 type DateRangeType = 'all' | 'today' | 'month' | 'quarter' | 'year' | 'custom';
 type SortByType = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 
-export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
-  const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
+export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: propHasPermission }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
+  const profile = normalizeCompanyReportProfile(store.companyProfile);
   const capitalInvestors = useMemo(() => getCapitalInvestors(store.investors), [store.investors]);
 
   // State
@@ -507,7 +511,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
       csvContent += `"إجمالي المصاريف التشغيلية والإدارية","${metrics.totalExpenses}","رواتب وإيجارات ونثريات وخدمات"\n`;
       csvContent += `"صافي الربح / الخسارة النهائي","${metrics.netProfitAfterExpenses}","بعد اقتطاع كافة المصاريف"\n`;
       csvContent += `"حصة أرباح المستثمرين الكلية","${metrics.totalInvestorProfits}","الموزعة على المحافظ"\n`;
-      csvContent += `"صافي دخل وعمولات شركة أمان","${metrics.companyBalance}","في صندوق الشركة الرئيسي"\n`;
+      csvContent += `"صافي دخل وعمولات ${profile.companyName.replace(/"/g, '""')}","${metrics.companyBalance}","في صندوق الشركة الرئيسي"\n`;
     } else {
       csvContent += 'رقم العقد,الزبون,المستثمر,المبلغ الممول,القسط الشهر,الأقساط المسددة,الأقساط المتأخرة,المبلغ المتأخر (د.ع),الحالة\n';
       store.contracts.forEach(c => {
@@ -522,7 +526,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `التقرير_المالي_نظام_أمان_${new Date().toISOString().split('T')[0]}.csv`);
+    const safeFileNamePrefix = profile.companyName.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'التقرير_المالي';
+    link.setAttribute('download', `التقرير_المالي_${safeFileNamePrefix}_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -547,7 +552,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
       </head>
       <body>
         <div class="header-box">
-          <h2>نظام أمان للتقسيط - سامراء</h2>
+          <h2>${escapeReportHtml(profile.companyName)}${profile.companyAddress ? ` - ${escapeReportHtml(profile.companyAddress)}` : ''}</h2>
+          ${
+            profile.companyActivity || profile.companyPhone
+              ? `<p style="margin: 4px 0;">${[
+                  profile.companyActivity ? escapeReportHtml(profile.companyActivity) : '',
+                  profile.companyPhone ? `الهاتف المعتمد للإدارة: ${escapeReportHtml(profile.companyPhone)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ')}</p>`
+              : ''
+          }
           <h3>التقرير المالي والأرباح والخسائر الرسمي - ${formatDate(new Date())}</h3>
           <p>النطاق الزمني: ${dateRange === 'all' ? 'جميع الأوقات' : dateRange}</p>
         </div>
@@ -566,7 +581,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
             <tr><td class="stat-title">إجمالي عمولات الإحالة والاستقطاب للمحيلين:</td><td class="number">${formatNumber(metrics.totalCollectedReferralCommission)} د.ع</td></tr>
             <tr><td class="stat-title">إجمالي المصاريف التشغيلية:</td><td class="number">${formatNumber(metrics.totalExpenses)} د.ع</td></tr>
             <tr><td class="stat-title">صافي الأرباح بعد المصاريف:</td><td class="number">${formatNumber(metrics.netProfitAfterExpenses)} د.ع</td></tr>
-            <tr><td class="stat-title">صافي أرباح صندوق شركة أمان:</td><td class="number">${formatNumber(metrics.companyBalance)} د.ع</td></tr>
+            <tr><td class="stat-title">صافي أرباح صندوق ${escapeReportHtml(profile.companyName)}:</td><td class="number">${formatNumber(metrics.companyBalance)} د.ع</td></tr>
             <tr><td class="stat-title">إجمالي أرباح المستثمرين الموزعة:</td><td class="number">${formatNumber(metrics.totalInvestorProfits)} د.ع</td></tr>
           </tbody>
         </table>
@@ -612,7 +627,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `تقرير_أرباح_نظام_أمان_${new Date().toISOString().split('T')[0]}.xls`);
+    const safeExcelPrefix = profile.companyName.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'الشركة';
+    link.setAttribute('download', `تقرير_أرباح_${safeExcelPrefix}_${new Date().toISOString().split('T')[0]}.xls`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -819,9 +835,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
         <div class="sheet-container">
           <!-- Clean Header -->
           <div class="header-box">
-            <h1 class="company-title">${profile.companyName}</h1>
+            <h1 class="company-title">${escapeReportHtml(profile.companyName)}</h1>
             <h2 class="report-title">كشف حركات ومسحوبات المستثمرين</h2>
-            <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${profile.companyAddress} | الهاتف المعتمد للإدارة: ${profile.companyPhone}</div>
+            ${
+              profile.companyAddress || profile.companyPhone || profile.companyActivity
+                ? `<div style="font-size: 11px; color: #64748b; margin-top: 2px;">${[
+                    profile.companyAddress ? escapeReportHtml(profile.companyAddress) : '',
+                    profile.companyPhone ? `الهاتف المعتمد للإدارة: ${escapeReportHtml(profile.companyPhone)}` : '',
+                    profile.companyActivity ? escapeReportHtml(profile.companyActivity) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' | ')}</div>`
+                : ''
+            }
             <div class="report-meta">
               <span>الفترة: <strong>${dateRange === 'all' ? 'جميع الأوقات' : dateRange === 'custom' ? `${customStartDate || 'البداية'} إلى ${customEndDate || 'اليوم'}` : dateRange}</strong></span>
               <span>عدد المستثمرين: <strong>${investorsGroupedWithdrawals.length}</strong></span>
@@ -953,32 +979,38 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
             )}
           </button>
 
-          <button
-            onClick={handleExportCSV}
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs border border-slate-700 transition-all shadow-md active:scale-95"
-            title="تصدير ملف CSV متوافق مع الاكسل للغة العربية"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-            <span>تصدير CSV</span>
-          </button>
+          {hasPermission('REPORTS_EXPORT') && (
+            <button
+              onClick={handleExportCSV}
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs border border-slate-700 transition-all shadow-md active:scale-95 cursor-pointer"
+              title="تصدير ملف CSV متوافق مع الاكسل للغة العربية"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+              <span>تصدير CSV</span>
+            </button>
+          )}
 
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-all shadow-lg shadow-emerald-600/20 active:scale-95"
-            title="تنزيل جدول بيانات مصمم بصيغة Excel"
-          >
-            <Download className="w-4 h-4" />
-            <span>تصدير Excel</span>
-          </button>
+          {hasPermission('REPORTS_EXPORT') && (
+            <button
+              onClick={handleExportExcel}
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-all shadow-lg shadow-emerald-600/20 active:scale-95 cursor-pointer"
+              title="تنزيل جدول بيانات مصمم بصيغة Excel"
+            >
+              <Download className="w-4 h-4" />
+              <span>تصدير Excel</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-all active:scale-95"
-            title="طباعة التقرير أو التصدير بصيغة PDF"
-          >
-            <Printer className="w-4 h-4 text-blue-400" />
-            <span>طباعة / PDF</span>
-          </button>
+          {hasPermission('REPORTS_EXPORT') && (
+            <button
+              onClick={() => window.print()}
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-all active:scale-95 cursor-pointer"
+              title="طباعة التقرير أو التصدير بصيغة PDF"
+            >
+              <Printer className="w-4 h-4 text-blue-400" />
+              <span>طباعة / PDF</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1838,13 +1870,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
               </div>
 
               {/* Official Grouped Print Button */}
-              <button
-                onClick={handlePrintAllInvestorsReport}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all active:scale-95"
-              >
-                <Printer className="w-4 h-4" />
-                <span>طباعة كشف رسمي شامل بكافة المستثمرين</span>
-              </button>
+              {(hasPermission('REPORTS_EXPORT') || hasPermission('INVESTORS_STATEMENT_PRINT')) && (
+                <button
+                  onClick={handlePrintAllInvestorsReport}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all active:scale-95 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة كشف رسمي شامل بكافة المستثمرين</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2085,7 +2119,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
                     <td className="border border-slate-400 p-2">صافي الأرباح الكلية المتبقية</td>
                   </tr>
                   <tr>
-                    <td className="border border-slate-300 p-2 font-bold">صافي أرباح وعمولات شركة أمان:</td>
+                    <td className="border border-slate-300 p-2 font-bold">صافي أرباح وعمولات {profile.companyName}:</td>
                     <td className="border border-slate-300 p-2 font-bold">{formatNumber(metrics.companyBalance)} د.ع</td>
                     <td className="border border-slate-300 p-2">المحفوظ في صندوق الشركة الرئيسي</td>
                   </tr>
@@ -2138,7 +2172,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store }) => {
             <p className="text-slate-600 mt-6">التوقيع: .....................</p>
           </div>
           <div>
-            <p className="font-bold">المدير العام ({profile.managerName || 'أحمد إياد'})</p>
+            <p className="font-bold">{profile.managerName ? `المدير العام (${profile.managerName})` : 'المدير العام'}</p>
             <p className="text-slate-600 mt-6">الختم والتوقيع: .....................</p>
           </div>
         </div>

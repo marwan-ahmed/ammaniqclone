@@ -39,6 +39,7 @@ import { usePrivacy } from '@/context/PrivacyContext';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { getCapitalInvestors } from '@/utils/investorSelectors';
+import { usePermissions } from '@/context/PermissionContext';
 export { formatIQD };
 
 interface InventoryViewProps {
@@ -63,6 +64,7 @@ interface InventoryViewProps {
     targetSellingPriceIQD?: number;
   }) => any;
   onDeleteInventory?: (itemId: string) => any;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type StatusFilter = 'ALL' | 'IN_STOCK' | 'FULLY_FINANCED';
@@ -71,8 +73,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   store,
   onPurchaseInventory,
   onUpdateInventory,
-  onDeleteInventory
+  onDeleteInventory,
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const capitalInvestors = getCapitalInvestors(store.investors);
 
   // Search and Filters
@@ -440,24 +445,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <PrivacyToggleButton />
 
           {/* New Purchase Button */}
-          <button
-            onClick={() => {
-              setPurchaseFormData({
-                investorId: store.companyWallet.id || capitalInvestors[0]?.id || '',
-                name: '',
-                category: '',
-                quantity: 1,
-                unitCostIQD: 1000000,
-                date: new Date().toISOString().split('T')[0]
-              });
-              setPurchaseModalError(null);
-              setIsPurchaseModalOpen(true);
-            }}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-amber-500/10 active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>شراء مادة جديدة للمخزن</span>
-          </button>
+          {hasPermission('INVENTORY_MANAGE') && (
+            <button
+              onClick={() => {
+                setPurchaseFormData({
+                  investorId: store.companyWallet.id || capitalInvestors[0]?.id || '',
+                  name: '',
+                  category: '',
+                  quantity: 1,
+                  unitCostIQD: 1000000,
+                  date: new Date().toISOString().split('T')[0]
+                });
+                setPurchaseModalError(null);
+                setIsPurchaseModalOpen(true);
+              }}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-amber-500/10 active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>شراء مادة جديدة للمخزن</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -736,21 +743,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <span>التفاصيل</span>
                   </button>
 
-                  <button
-                    onClick={() => handleOpenEdit(item)}
-                    className="p-2 rounded-xl bg-slate-800 hover:bg-blue-600/30 text-blue-400 hover:text-blue-300 transition-colors border border-slate-700/60"
-                    title="تعديل بيانات المادة"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
+                  {(hasPermission('INVENTORY_EDIT') || hasPermission('INVENTORY_MANAGE')) && (
+                    <button
+                      onClick={() => handleOpenEdit(item)}
+                      className="p-2 rounded-xl bg-slate-800 hover:bg-blue-600/30 text-blue-400 hover:text-blue-300 transition-colors border border-slate-700/60"
+                      title="تعديل بيانات المادة"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
 
-                  <button
-                    onClick={() => setItemToDelete(item)}
-                    className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600/30 text-rose-400 hover:text-rose-300 transition-colors border border-slate-700/60"
-                    title="حذف المادة من المخزن"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {hasPermission('INVENTORY_DELETE') && (
+                    <button
+                      onClick={() => setItemToDelete(item)}
+                      className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600/30 text-rose-400 hover:text-rose-300 transition-colors border border-slate-700/60"
+                      title="حذف المادة من المخزن"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -834,21 +845,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <span>التفاصيل</span>
                           </button>
 
-                          <button
-                            onClick={() => handleOpenEdit(item)}
-                            className="p-1.5 rounded-xl bg-slate-800 hover:bg-blue-600/30 text-blue-400 hover:text-blue-300 transition-colors border border-slate-700/60"
-                            title="تعديل المادة"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          {(hasPermission('INVENTORY_EDIT') || hasPermission('INVENTORY_MANAGE')) && (
+                            <button
+                              onClick={() => handleOpenEdit(item)}
+                              className="p-1.5 rounded-xl bg-slate-800 hover:bg-blue-600/30 text-blue-400 hover:text-blue-300 transition-colors border border-slate-700/60"
+                              title="تعديل المادة"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
-                          <button
-                            onClick={() => setItemToDelete(item)}
-                            className="p-1.5 rounded-xl bg-slate-800 hover:bg-rose-600/30 text-rose-400 hover:text-rose-300 transition-colors border border-slate-700/60"
-                            title="حذف المادة"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {hasPermission('INVENTORY_DELETE') && (
+                            <button
+                              onClick={() => setItemToDelete(item)}
+                              className="p-1.5 rounded-xl bg-slate-800 hover:bg-rose-600/30 text-rose-400 hover:text-rose-300 transition-colors border border-slate-700/60"
+                              title="حذف المادة"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -18,12 +18,50 @@ import {
   trashItems,
   systemSettings
 } from '@/db/schema';
+import { eq, or } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function POST(req: Request) {
+export async function POST(req: Request = new Request('http://localhost/api/database/reset', { method: 'POST' })) {
   try {
+    const body = req ? await req.json().catch(() => ({})) : {};
+    const { passcode, resetPasscode, adminPasscode, requestedBy = 'مدير النظام' } = body;
+    const inputPass = String(passcode || resetPasscode || adminPasscode || '').trim();
+
+    // 1. Fetch active reset passcode from systemSettings (or fallback to admin_passcode, or default '2026')
+    let actualPasscode = '2026';
+    try {
+      const rows = await db
+        .select({ key: systemSettings.key, value: systemSettings.value })
+        .from(systemSettings)
+        .where(
+          or(
+            eq(systemSettings.key, 'reset_passcode'),
+            eq(systemSettings.key, 'admin_passcode')
+          )
+        );
+
+      const rowMap: Record<string, string> = {};
+      rows.forEach((r) => {
+        rowMap[r.key] = r.value;
+      });
+      actualPasscode = rowMap['reset_passcode'] || rowMap['admin_passcode'] || '2026';
+    } catch (dbErr) {
+      console.warn('Could not read reset_passcode from db, falling back to default:', dbErr);
+    }
+
+    // Strict Password Validation
+    if (!inputPass || inputPass !== actualPasscode.trim()) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'كلمة مرور تصفير قاعدة البيانات غير صحيحة. يرجى إدخال كلمة المرور المعتمدة لتأكيد العملية.'
+        },
+        { status: 403 }
+      );
+    }
+
     const adminEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ammaniqclone.com').toLowerCase().trim();
 
     const cleanCompany = await db.transaction(async (tx) => {
@@ -33,7 +71,7 @@ export async function POST(req: Request) {
       await tx.delete(installmentSchedules);
       await tx.delete(installmentContracts);
       await tx.delete(ledgerTransactions);
-      
+
       // Expenses and revenues reference wallets, delete before wallets!
       await tx.delete(expenses);
       await tx.delete(revenues);
@@ -98,20 +136,20 @@ export async function POST(req: Request) {
         notes: 'المدير العام المالك وصاحب الصلاحيات الشاملة المطلقة للنظام'
       });
 
-      // 5. Re-seed default admin passcode in system settings
+      // 5. Ensure default reset_passcode and admin_passcode exist in systemSettings without overwriting custom passwords
+      await tx.insert(systemSettings).values({
+        key: 'reset_passcode',
+        value: actualPasscode || '2026',
+        description: 'كلمة مرور تأكيد تصفير وتهيئة قاعدة البيانات المركزية',
+        updatedBy: String(requestedBy)
+      }).onConflictDoNothing();
+
       await tx.insert(systemSettings).values({
         key: 'admin_passcode',
         value: '2026',
         description: 'رمز أمان الإدارة العامة لعمليات الحذف وتفريغ سلة المهملات',
         updatedBy: 'النظام'
-      }).onConflictDoUpdate({
-        target: systemSettings.key,
-        set: {
-          value: '2026',
-          updatedAt: new Date(),
-          updatedBy: 'النظام'
-        }
-      });
+      }).onConflictDoNothing();
 
       return newCompany;
     });

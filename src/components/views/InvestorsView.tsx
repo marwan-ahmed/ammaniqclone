@@ -27,13 +27,15 @@ import {
   Loader2,
   Printer,
   Calendar,
-  Edit3
+  Edit3,
+  Trash2
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
 import { Investor } from '@/types/finance';
 import { findDuplicateMatches } from '@/utils/nameSimilarity';
 import { DuplicateWarningBanner } from '@/components/common/DuplicateWarningBanner';
 import { InvestorStatementModal } from '@/components/common/InvestorStatementModal';
+import { DeleteInvestorModal } from '@/components/common/DeleteInvestorModal';
 import {
   InvestorWithdrawalReceiptModal,
   InvestorWithdrawalReceiptData
@@ -47,6 +49,7 @@ import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { usePrivacy } from '@/context/PrivacyContext';
 import { getCapitalInvestors, getEligibleReferrers, isReferralBroker } from '@/utils/investorSelectors';
 import { getContractNumber } from '@/components/common/ContractDocumentHubModal';
+import { usePermissions } from '@/context/PermissionContext';
 
 export { formatIQD };
 
@@ -88,6 +91,8 @@ interface InvestorsViewProps {
     receiptNo?: string;
     date?: string;
   }) => any;
+  onDeleteInvestor?: (investorId: string, passcode: string) => Promise<{ success: boolean; message: string }>;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type ViewMode = 'table' | 'general_statement' | 'inventory' | 'loans' | 'details';
@@ -96,8 +101,12 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   store,
   onAddInvestor,
   onUpdateInvestor,
-  onWithdrawInvestor
+  onWithdrawInvestor,
+  onDeleteInvestor,
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const { lockAll, unlockedItemIds } = usePrivacy();
   const capitalInvestors = useMemo(() => getCapitalInvestors(store.investors), [store.investors]);
   const eligibleReferrers = useMemo(() => getEligibleReferrers(store.investors), [store.investors]);
@@ -147,6 +156,8 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   const [isWithdrawReceiptModalOpen, setIsWithdrawReceiptModalOpen] = useState(false);
   const [selectedWithdrawReceipt, setSelectedWithdrawReceipt] = useState<InvestorWithdrawalReceiptData | null>(null);
   const [isStatementModalOpen, setIsStatementModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [investorToDelete, setInvestorToDelete] = useState<Investor | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingInvestorId, setEditingInvestorId] = useState<string | null>(null);
   const [editFormData, setEditFormData] = useState({
@@ -397,7 +408,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
           totalCapitalDeposited: selectedInvestor.totalCapitalDeposited,
           investorSharePercent: selectedInvestor.contract.investorSharePercent,
           notes: withdrawFormData.notes,
-          recordedBy: 'أحمد إياد'
+          recordedBy: store.companyProfile?.managerName || 'الإدارة العامة'
         };
         setSelectedWithdrawReceipt(receiptData);
         setIsWithdrawReceiptModalOpen(true);
@@ -442,7 +453,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       totalCapitalDeposited: selectedInvestor.totalCapitalDeposited,
       investorSharePercent: selectedInvestor.contract.investorSharePercent,
       notes: tx.description,
-      recordedBy: 'أحمد إياد'
+      recordedBy: store.companyProfile?.managerName || 'الإدارة العامة'
     };
     setSelectedWithdrawReceipt(receiptData);
     setIsWithdrawReceiptModalOpen(true);
@@ -667,6 +678,11 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
     setIsEditModalOpen(true);
   };
 
+  const openDeleteModal = (inv: Investor) => {
+    setInvestorToDelete(inv);
+    setIsDeleteModalOpen(true);
+  };
+
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInvestorId || !editFormData.name.trim() || !editFormData.phone.trim()) return;
@@ -744,13 +760,15 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
             <span>كشف المسحوبات والحركات العامة (شامل)</span>
           </button>
 
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-emerald-500/20 hover:scale-[1.02] active:scale-[0.98] shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>إضافة مستثمر وعقد جديد</span>
-          </button>
+          {hasPermission('INVESTORS_MANAGE') && (
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-emerald-500/20 hover:scale-[1.02] active:scale-[0.98] shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>إضافة مستثمر وعقد جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1099,6 +1117,19 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                               <FileText className="w-3.5 h-3.5 text-emerald-400" />
                               <span>كشف حساب مخصص</span>
                             </button>
+                            {hasPermission('INVESTORS_MANAGE') && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openDeleteModal(investor);
+                                }}
+                                className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 font-bold text-xs inline-flex items-center gap-1.5 transition-colors border border-rose-500/30 shadow-sm active:scale-95"
+                                title="حذف المستثمر والتحقق من الذمة"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                                <span>حذف المستثمر</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1597,42 +1628,59 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => openEditModal(selectedInvestor)}
-                      className="px-4 py-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center gap-2 border border-amber-500/30 transition-all active:scale-95 shrink-0"
-                      title="تعديل بيانات المستثمر أو الوسيط ونسبة العمولة"
-                    >
-                      <Edit3 className="w-4 h-4 text-amber-400" />
-                      <span>تعديل البيانات / العمولة</span>
-                    </button>
+                    {hasPermission('INVESTORS_MANAGE') && (
+                      <button
+                        onClick={() => openEditModal(selectedInvestor)}
+                        className="px-4 py-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center gap-2 border border-amber-500/30 transition-all active:scale-95 shrink-0 cursor-pointer"
+                        title="تعديل بيانات المستثمر أو الوسيط ونسبة العمولة"
+                      >
+                        <Edit3 className="w-4 h-4 text-amber-400" />
+                        <span>تعديل البيانات / العمولة</span>
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => setIsStatementModalOpen(true)}
-                      className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-2 border border-slate-700 transition-all active:scale-95 shrink-0"
-                      title="عرض وطباعة كشف حساب مخصص للمستثمر"
-                    >
-                      <FileText className="w-4 h-4 text-emerald-400" />
-                      <span>كشف حساب مخصص</span>
-                    </button>
+                    {hasPermission('INVESTORS_MANAGE') && (
+                      <button
+                        onClick={() => openDeleteModal(selectedInvestor)}
+                        className="px-4 py-3 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-xs flex items-center gap-2 border border-rose-500/30 transition-all active:scale-95 shrink-0 cursor-pointer"
+                        title="حذف المستثمر والتحقق من الذمة"
+                      >
+                        <Trash2 className="w-4 h-4 text-rose-400" />
+                        <span>حذف المستثمر</span>
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => {
-                        const nextNum = getNextInvestorWithdrawalReceiptNumber(store.transactions);
-                        setWithdrawFormData({
-                          amountIQD: Math.min(1000000, investorWallet?.balance || 0),
-                          type: 'PROFIT_WITHDRAWAL',
-                          notes: '',
-                          receiptNo: nextNum,
-                          date: new Date().toISOString().split('T')[0]
-                        });
-                        setIsWithdrawModalOpen(true);
-                      }}
-                      className="px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all active:scale-95 shrink-0"
-                      title="سحب نقدي من محفظة المستثمر"
-                    >
-                      <ArrowDownLeft className="w-4 h-4" />
-                      <span>سحب نقدي للمستثمر</span>
-                    </button>
+                    {hasPermission('INVESTORS_STATEMENT_PRINT') && (
+                      <button
+                        onClick={() => setIsStatementModalOpen(true)}
+                        className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-2 border border-slate-700 transition-all active:scale-95 shrink-0 cursor-pointer"
+                        title="عرض وطباعة كشف حساب مخصص للمستثمر"
+                      >
+                        <FileText className="w-4 h-4 text-emerald-400" />
+                        <span>كشف حساب مخصص</span>
+                      </button>
+                    )}
+
+                    {hasPermission('INVESTORS_WITHDRAW') && (
+                      <button
+                        onClick={() => {
+                          const nextNum = getNextInvestorWithdrawalReceiptNumber(store.transactions);
+                          setWithdrawFormData({
+                            amountIQD: Math.min(1000000, investorWallet?.balance || 0),
+                            type: 'PROFIT_WITHDRAWAL',
+                            notes: '',
+                            receiptNo: nextNum,
+                            date: new Date().toISOString().split('T')[0]
+                          });
+                          setIsWithdrawModalOpen(true);
+                        }}
+                        className="px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all active:scale-95 shrink-0 cursor-pointer"
+                        title="سحب نقدي من محفظة المستثمر"
+                      >
+                        <ArrowDownLeft className="w-4 h-4" />
+                        <span>سحب نقدي للمستثمر</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2675,6 +2723,8 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         allTransactions={store.transactions}
         investorsList={capitalInvestors}
         walletsList={store.wallets}
+        contracts={store.contracts}
+        store={store}
       />
 
       {/* Official Investor Cash Withdrawal Receipt Modal (وصل صرف نقدي نصف A4 = A5) */}
@@ -2682,6 +2732,26 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         isOpen={isWithdrawReceiptModalOpen}
         onClose={() => setIsWithdrawReceiptModalOpen(false)}
         receipt={selectedWithdrawReceipt}
+        companyProfile={store.companyProfile}
+        store={store}
+      />
+
+      {/* Official Investor Deletion & Liabilities Audit Modal */}
+      <DeleteInvestorModal
+        key={investorToDelete?.id || 'delete-investor-modal'}
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setInvestorToDelete(null);
+        }}
+        investor={investorToDelete}
+        store={store}
+        onDeleteInvestor={onDeleteInvestor}
+        onDeleted={(deletedInv) => {
+          if (selectedInvestorId === deletedInv.id) {
+            setSelectedInvestorId('ALL');
+          }
+        }}
       />
     </div>
   );

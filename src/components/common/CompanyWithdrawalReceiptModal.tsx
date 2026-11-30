@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { tafqeetIQD } from '@/utils/tafqeet';
 import { formatTime } from '@/utils/formatters';
-import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE, resolveCompanyReportProfile } from '@/utils/printReportHeader';
 
 export interface CompanyWithdrawalReceiptData {
   referenceNo: string;
@@ -38,7 +38,7 @@ interface CompanyWithdrawalReceiptModalProps {
   onClose: () => void;
   receipt: CompanyWithdrawalReceiptData | null;
   companyProfile?: CompanyReportProfile;
-  store?: any;
+  store?: { companyProfile?: CompanyReportProfile } | null;
 }
 
 export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptModalProps> = ({
@@ -49,19 +49,9 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
   store
 }) => {
   const profile: CompanyReportProfile = useMemo(() => {
-    if (companyProfile) return companyProfile;
-    if (store?.companyProfile) return store.companyProfile;
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('aman_finance_live_cache');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.companyProfile) return parsed.companyProfile;
-        }
-      } catch {}
-    }
-    return DEFAULT_COMPANY_REPORT_PROFILE;
-  }, [companyProfile, store?.companyProfile]);
+    if (!isOpen) return DEFAULT_COMPANY_REPORT_PROFILE;
+    return resolveCompanyReportProfile(companyProfile, store?.companyProfile);
+  }, [companyProfile, store?.companyProfile, isOpen]);
 
   const [copied, setCopied] = useState(false);
 
@@ -164,11 +154,19 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
                   <Building2 className="w-6 h-6 text-amber-400 print:text-black" />
                   <span className="text-xl font-black tracking-tight text-white print:text-black">{profile.companyName}</span>
                 </div>
-                <p className="text-xs text-slate-400 print:text-gray-600 font-semibold">
-                  {profile.companyAddress} | {profile.companyActivity}
-                </p>
+                {(profile.companyAddress || profile.companyActivity || profile.companyPhone) && (
+                  <p className="text-xs text-slate-400 print:text-gray-600 font-semibold">
+                    {[
+                      profile.companyAddress,
+                      profile.companyActivity,
+                      profile.companyPhone ? `هاتف: ${profile.companyPhone}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' | ')}
+                  </p>
+                )}
                 <div className="inline-block px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-400 print:bg-gray-100 print:border-black print:text-black text-[11px] font-bold mt-1">
-                  صندوق نظام أمان الرئيسي (الخزينة المركزية)
+                  صندوق {profile.companyName} الرئيسي (الخزينة المركزية)
                 </div>
               </div>
 
@@ -213,7 +211,7 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
                     الصندوق المصروف منه:
                   </td>
                   <td className="p-3.5 font-bold text-emerald-400 print:text-black">
-                    صندوق نظام أمان الرئيسي
+                    صندوق {profile.companyName} الرئيسي
                   </td>
                 </tr>
 
@@ -260,7 +258,7 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
             <div className="space-y-8">
               <span className="block font-bold text-slate-400 print:text-gray-700">المدير العام / المسؤول المالي</span>
               <div className="border-b border-dashed border-slate-700 print:border-black w-24 mx-auto" />
-              <span className="block text-[11px] text-slate-500 print:text-gray-500">{profile.managerName || 'أحمد إياد'}</span>
+              <span className="block text-[11px] text-slate-500 print:text-gray-500">{profile.managerName || 'المدير العام'}</span>
             </div>
 
             <div className="space-y-8">
@@ -272,7 +270,7 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
 
           {/* Footer Note */}
           <div className="pt-4 text-center text-[10px] text-slate-500 print:text-gray-400 border-t border-slate-800/40 print:border-gray-200">
-            سند صرف نقدي معتمد صادر من المنظومة المحاسبية لـ {profile.companyName} - {profile.companyAddress} | تم تحرير السند بواسطة: {receipt.recordedBy || profile.managerName || 'مدير النظام'}
+            سند صرف نقدي معتمد صادر من المنظومة المحاسبية لـ {profile.companyName}{profile.companyAddress ? ` - ${profile.companyAddress}` : ''} | تم تحرير السند بواسطة: {receipt.recordedBy || profile.managerName || 'مدير النظام'}
           </div>
         </div>
       </div>

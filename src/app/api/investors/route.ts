@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { eq, and, ne, inArray } from 'drizzle-orm';
+import { eq, and, ne, inArray, or } from 'drizzle-orm';
 import { db } from '@/db';
 import {
   investors,
@@ -8,6 +8,11 @@ import {
   ledgerTransactions,
   installmentContracts,
   installmentSchedules,
+  inventoryItems,
+  expenses,
+  revenues,
+  trashItems,
+  systemSettings,
 } from '@/db/schema';
 import { findDuplicateMatches } from '@/utils/nameSimilarity';
 
@@ -108,8 +113,30 @@ export async function POST(req: Request) {
 
       // 4. Record Initial Capital Deposit in Ledger Transactions if capital > 0
       if (Number(capitalAmount) > 0) {
+        let initRefNo = '1';
+        try {
+          const recentTxs = await tx
+            .select({ referenceNo: ledgerTransactions.referenceNo })
+            .from(ledgerTransactions)
+            .where(eq(ledgerTransactions.type, 'DEPOSIT'))
+            .limit(500);
+          const numericRefs = recentTxs
+            .map((t) => {
+              const raw = String(t.referenceNo || '').trim();
+              if (/^\d+$/.test(raw)) {
+                const n = parseInt(raw, 10);
+                return !isNaN(n) && n > 0 && n < 1000 ? n : null;
+              }
+              return null;
+            })
+            .filter((n): n is number => n !== null);
+          initRefNo = numericRefs.length > 0 ? String(Math.max(...numericRefs) + 1) : '1';
+        } catch {
+          initRefNo = '1';
+        }
+
         await tx.insert(ledgerTransactions).values({
-          referenceNo: `DEP-${Math.floor(1000 + Math.random() * 9000)}`,
+          referenceNo: initRefNo,
           date: invDateObj,
           type: 'DEPOSIT',
           fromWalletId: newWallet.id,
@@ -319,6 +346,192 @@ export async function PUT(req: Request) {
     console.error('Error updating investor in Neon DB:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'تعذر تحديث بيانات المستثمر أو الوسيط' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { investorId, passcode, deletedBy = 'مدير النظام' } = body;
+
+    if (!investorId) {
+      return NextResponse.json(
+        { success: false, error: 'معرف المستثمر مطلوب لإتمام الحذف' },
+        { status: 400 }
+      );
+    }
+
+    // 1. Verify Passcode against systemSettings (strictly no hardcoded bypass when customized)
+    const inputPass = String(passcode || '').trim();
+    let adminPass = '2026';
+    let resetPass = '2026';
+    try {
+      const rows = await db
+        .select({ key: systemSettings.key, value: systemSettings.value })
+        .from(systemSettings)
+        .where(
+          or(
+            eq(systemSettings.key, 'admin_passcode'),
+            eq(systemSettings.key, 'reset_passcode')
+          )
+        );
+      const rowMap: Record<string, string> = {};
+      rows.forEach((r) => {
+        rowMap[r.key] = r.value;
+      });
+      adminPass = (rowMap['admin_passcode'] || '2026').trim();
+      resetPass = (rowMap['reset_passcode'] || adminPass).trim();
+    } catch {}
+
+    if (!inputPass || (inputPass !== adminPass && inputPass !== resetPass)) {
+      return NextResponse.json(
+        { success: false, error: 'كلمة مرور الحذف غير صحيحة. يرجى إدخال رمز الأمان المعتمد.' },
+        { status: 403 }
+      );
+    }
+
+    // 2. Fetch investor
+    const [inv] = await db.select().from(investors).where(eq(investors.id, investorId));
+    if (!inv) {
+      return NextResponse.json(
+        { success: false, error: 'المستثمر غير موجود' },
+        { status: 404 }
+      );
+    }
+
+    // 3. Strict Liabilities & Relational Integrity Audit
+    const reasons: string[] = [];
+
+    // Check contracts (active & archived FK-bound contracts/invoices)
+    const invContracts = await db
+      .select()
+      .from(installmentContracts)
+      .where(eq(installmentContracts.investorId, investorId));
+
+    const activeContracts = invContracts.filter((c) => c.status === 'ACTIVE');
+    if (activeContracts.length > 0) {
+      reasons.push(`يوجد ${activeContracts.length} عقود تقسيط جارية ممولة من محفظة المستثمر`);
+    } else if (invContracts.length > 0) {
+      reasons.push(`توجد (${invContracts.length}) عقود وفواتير مؤرشفة مسجلة باسم المستثمر لا يمكن فصلها حفاظاً على سجل الفواتير`);
+    }
+
+    // Check wallet balance & wallet-linked expenses/revenues
+    const invWallets = await db
+      .select()
+      .from(wallets)
+      .where(eq(wallets.investorId, investorId));
+
+    const walletBalance = invWallets.reduce(
+      (sum, w) => sum + parseFloat(w.balanceIQD || '0'),
+      0
+    );
+
+    if (Math.abs(walletBalance) > 0.01) {
+      reasons.push(
+        `توجد سيولة نقدية متبقية بالصندوق قدرها (${Math.round(walletBalance).toLocaleString('en-US')} د.ع) يجب سحبها وتصفية الصندوق أولاً`
+      );
+    }
+
+    const walletIds = invWallets.map((w) => w.id);
+    if (walletIds.length > 0) {
+      const linkedExpenses = await db
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(inArray(expenses.paidFromWalletId, walletIds));
+      const linkedRevenues = await db
+        .select({ id: revenues.id })
+        .from(revenues)
+        .where(inArray(revenues.receivedToWalletId, walletIds));
+      if (linkedExpenses.length > 0 || linkedRevenues.length > 0) {
+        reasons.push(`توجد سندات مصاريف أو إيرادات مرتبطة بمحفظة المستثمر (${linkedExpenses.length + linkedRevenues.length} سند)`);
+      }
+    }
+
+    // Check inventory
+    const invItems = await db
+      .select()
+      .from(inventoryItems)
+      .where(eq(inventoryItems.investorId, investorId));
+
+    const activeUnits = invItems.reduce((sum, item) => sum + (item.quantity || 0), 0);
+    if (activeUnits > 0) {
+      reasons.push(`توجد بضائع مسجلة باسم المستثمر بالمخزن بعدد (${activeUnits} قطعة)`);
+    }
+
+    // Check referral network (FK on investor_contracts.referrer_id)
+    const referredLinks = await db
+      .select({ id: investorContracts.id })
+      .from(investorContracts)
+      .where(eq(investorContracts.referrerId, investorId));
+
+    if (referredLinks.length > 0) {
+      reasons.push(`المستثمر مسجل كجهة إحالة لـ (${referredLinks.length}) مستثمرين نشطين بالشبكة`);
+    }
+
+    if (reasons.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          canDelete: false,
+          error: `لا يمكن حذف المستثمر لوجود التزامات وذمم مالية قائمة: ${reasons.join(' | ')}`,
+          reasons,
+          liabilities: {
+            activeContractsCount: activeContracts.length,
+            totalContractsCount: invContracts.length,
+            walletBalanceIQD: Math.round(walletBalance),
+            inventoryUnits: activeUnits,
+            referredInvestorsCount: referredLinks.length,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    // 4. Atomic deletion & soft-delete to trash
+    const trashId = `trash-investor-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    await db.transaction(async (tx) => {
+      // Store in trash
+      await tx.insert(trashItems).values({
+        id: trashId,
+        entityType: 'INVESTOR',
+        entityId: inv.id,
+        title: inv.name,
+        subtitle: `حساب مستثمر (${inv.phone || '—'}) - براءة ذمة تامة`,
+        category: 'المستثمرون والمحافظ',
+        amountIQD: null,
+        originalData: JSON.stringify({ investor: inv, wallets: invWallets }),
+        deletedBy: String(deletedBy || 'مدير النظام'),
+      });
+
+      // Clean up any 0-quantity unreferenced inventory rows belonging to this investor before deleting investor
+      if (invItems.length > 0) {
+        await tx
+          .delete(inventoryItems)
+          .where(eq(inventoryItems.investorId, investorId));
+      }
+
+      // Delete contract linkings
+      await tx
+        .delete(investorContracts)
+        .where(eq(investorContracts.investorId, investorId));
+
+      // Delete empty wallet
+      await tx.delete(wallets).where(eq(wallets.investorId, investorId));
+
+      // Delete investor
+      await tx.delete(investors).where(eq(investors.id, investorId));
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `تم التحقق من براءة الذمة وحذف المستثمر "${inv.name}" ونقله لسلة المهملات بنجاح`,
+    });
+  } catch (error: any) {
+    console.error('Error deleting investor in Neon DB:', error);
+    return NextResponse.json(
+      { success: false, error: error.message || 'تعذر حذف المستثمر' },
       { status: 500 }
     );
   }

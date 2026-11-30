@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { tafqeetIQD } from '@/utils/tafqeet';
 import { formatIQD, formatTime } from '@/utils/formatters';
-import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE, escapeReportHtml, resolveCompanyReportProfile } from '@/utils/printReportHeader';
 
 export interface InvestorWithdrawalReceiptData {
   receiptNo: string; // Sequential receipt number starting from 1, 2, 3, 4...
@@ -45,7 +45,7 @@ interface InvestorWithdrawalReceiptModalProps {
   onClose: () => void;
   receipt: InvestorWithdrawalReceiptData | null;
   companyProfile?: CompanyReportProfile;
-  store?: any;
+  store?: { companyProfile?: CompanyReportProfile } | null;
 }
 
 export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptModalProps> = ({
@@ -56,19 +56,9 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
   store
 }) => {
   const profile: CompanyReportProfile = useMemo(() => {
-    if (companyProfile) return companyProfile;
-    if (store?.companyProfile) return store.companyProfile;
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('aman_finance_live_cache');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.companyProfile) return parsed.companyProfile;
-        }
-      } catch {}
-    }
-    return DEFAULT_COMPANY_REPORT_PROFILE;
-  }, [companyProfile, store?.companyProfile]);
+    if (!isOpen) return DEFAULT_COMPANY_REPORT_PROFILE;
+    return resolveCompanyReportProfile(companyProfile, store?.companyProfile);
+  }, [companyProfile, store?.companyProfile, isOpen]);
 
   const [copied, setCopied] = useState(false);
   const [printCopies, setPrintCopies] = useState<1 | 2>(1);
@@ -129,23 +119,33 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
   };
 
   // Generate Isolated HTML for A5 or A4 (2 copies) Printing
-  const generateReceiptHTML = (copyBadgeTitle: string = 'النسخة الأصلية') => `
+  const generateReceiptHTML = (copyBadgeTitle: string = '') => `
     <div class="a5-receipt-card">
       <!-- Header -->
       <div class="receipt-header">
         <div class="company-brand">
           <div class="company-title">
-            <span class="logo-text">${profile.companyName}</span>
+            <span class="logo-text">${escapeReportHtml(profile.companyName)}</span>
           </div>
-          <p class="company-subtitle">${profile.companyAddress} | ${profile.companyActivity}</p>
-          <div class="wallet-badge">${receipt.walletName}</div>
+          ${
+            profile.companyAddress || profile.companyActivity || profile.companyPhone
+              ? `<p class="company-subtitle">${[
+                  profile.companyAddress ? escapeReportHtml(profile.companyAddress) : '',
+                  profile.companyActivity ? escapeReportHtml(profile.companyActivity) : '',
+                  profile.companyPhone ? `هاتف: ${escapeReportHtml(profile.companyPhone)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ')}</p>`
+              : ''
+          }
+          <div class="wallet-badge">${escapeReportHtml(receipt.walletName)}</div>
         </div>
 
         <div class="voucher-meta">
           <div class="voucher-title-pill">${isBrokerCommission ? 'سند صرف عمولة وسيط إحالة نقداً' : 'سند صرف نقدي للمستثمر'}</div>
           <div class="voucher-number">وصل رقم: <strong>#${receipt.receiptNo}</strong></div>
           <div class="voucher-datetime">${dateFormatted} • ${timeFormatted}</div>
-          <div class="copy-tag">${copyBadgeTitle}</div>
+          ${copyBadgeTitle ? `<div class="copy-tag">${copyBadgeTitle}</div>` : ''}
         </div>
       </div>
 
@@ -153,7 +153,6 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
       <div class="amount-box">
         <div class="amount-label">${isBrokerCommission ? 'المبلغ المصروف نقداً لعمولة الوسيط' : 'المبلغ المصروف نقداً للمستثمر'}</div>
         <div class="amount-val mono">${formattedAmount} <span>دينار عراقي</span></div>
-        <div class="amount-words">فقط وقدره: <strong>${tafqeetText}</strong></div>
       </div>
 
       <!-- Financial & Beneficiary Details Table -->
@@ -165,7 +164,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
               ${receipt.investorName}
               ${receipt.investorPhone ? `<span class="meta-inline">(هاتف: ${receipt.investorPhone})</span>` : ''}
             </td>
-            <td class="lbl">نوع السحب / بند القيد:</td>
+            <td class="lbl">نوع السحب:</td>
             <td class="val bold">${typeLabel}</td>
           </tr>
           <tr>
@@ -194,28 +193,22 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
       <!-- Official Signatures -->
       <div class="signatures-wrapper">
         <div class="sig-column">
-          <span class="sig-title">أمين الصندوق / المسلّم</span>
+          <span class="sig-title">الإدارة</span>
+          <div class="sig-dash"></div>
+          <span class="sig-sub">${escapeReportHtml(receipt.recordedBy || profile.managerName || 'الإدارة العامة')}</span>
+        </div>
+
+        <div class="sig-column">
+          <span class="sig-title">أمين الصندوق</span>
           <div class="sig-dash"></div>
           <span class="sig-sub">التوقيع والختم</span>
         </div>
 
         <div class="sig-column">
-          <span class="sig-title">الإدارة والتدقيق المالي</span>
+          <span class="sig-title">المستلم</span>
           <div class="sig-dash"></div>
-          <span class="sig-sub">${receipt.recordedBy || 'أحمد إياد'}</span>
+          <span class="sig-sub">${escapeReportHtml(receipt.investorName)}</span>
         </div>
-
-        <div class="sig-column">
-          <span class="sig-title">${isBrokerCommission ? 'الوسيط المستلم نقداً' : 'المستثمر المستلم نقداً'}</span>
-          <div class="sig-dash"></div>
-          <span class="sig-sub">${receipt.investorName}</span>
-        </div>
-      </div>
-
-      <!-- Legal & Security Barcode Strip -->
-      <div class="footer-strip">
-        <span>سند صرف نقدي معتمد صادر من المنظومة المحاسبية لـ ${profile.companyName} - ${profile.companyAddress}</span>
-        <span class="mono barcode-text">AUTH-WTH-${receipt.receiptNo}-${Date.now().toString().slice(-4)}</span>
       </div>
     </div>
   `;
@@ -252,7 +245,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
             ${generateReceiptHTML('نسخة الإدارة المالية والحسابات (Copy)')}
           </div>
         `
-        : generateReceiptHTML('النسخة الأصلية المعتمدة (A5)');
+        : generateReceiptHTML();
 
     doc.open();
     doc.write(`
@@ -395,13 +388,6 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
             font-weight: bold;
             color: #334155;
           }
-          .amount-words {
-            font-size: 10px;
-            color: #1e293b;
-            margin-top: 2px;
-            padding-top: 3px;
-            border-top: 1px dotted #cbd5e1;
-          }
           .details-table {
             width: 100%;
             border-collapse: collapse;
@@ -443,7 +429,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
             grid-template-columns: repeat(3, 1fr);
             gap: 10px;
             text-align: center;
-            padding-top: 8px;
+            padding-top: 20mm;
             border-top: 1px solid #0f172a;
           }
           .sig-column {
@@ -464,19 +450,6 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
           .sig-sub {
             font-size: 8.5px;
             color: #64748b;
-          }
-          .footer-strip {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-size: 8px;
-            color: #64748b;
-            border-top: 1px solid #e2e8f0;
-            padding-top: 4px;
-          }
-          .barcode-text {
-            font-weight: bold;
-            letter-spacing: 1px;
           }
         </style>
       </head>
@@ -569,9 +542,17 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
                   <Building2 className="w-6 h-6 text-amber-400" />
                   <span className="text-xl font-black text-white">{profile.companyName}</span>
                 </div>
-                <p className="text-xs text-slate-400 font-semibold">
-                  {profile.companyAddress} | {profile.companyActivity}
-                </p>
+                {(profile.companyAddress || profile.companyActivity || profile.companyPhone) && (
+                  <p className="text-xs text-slate-400 font-semibold">
+                    {[
+                      profile.companyAddress,
+                      profile.companyActivity,
+                      profile.companyPhone ? `هاتف: ${profile.companyPhone}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' | ')}
+                  </p>
+                )}
                 <div className="inline-block px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px] font-bold mt-1">
                   {receipt.walletName}
                 </div>
@@ -595,9 +576,6 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
               <span className="text-xs font-bold text-amber-400 block">المبلغ المصروف نقداً</span>
               <div className="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight">
                 {formattedAmount} <span className="text-base sm:text-lg font-bold text-amber-400">د.ع</span>
-              </div>
-              <div className="text-xs sm:text-sm font-semibold text-slate-300 bg-slate-900/80 p-2 rounded-xl border border-slate-800">
-                فقط وقدره: <span className="text-amber-300 font-bold">{tafqeetText}</span>
               </div>
             </div>
 
@@ -668,32 +646,24 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
             </div>
 
             {/* Signatures */}
-            <div className="pt-4 border-t border-slate-800 grid grid-cols-3 gap-3 text-center text-xs">
+            <div className="pt-16 border-t border-slate-800 grid grid-cols-3 gap-3 text-center text-xs">
               <div className="space-y-6">
-                <span className="block font-bold text-slate-400">أمين الصندوق / المسلّم</span>
+                <span className="block font-bold text-slate-400">الإدارة</span>
+                <div className="border-b border-dashed border-slate-700 w-24 mx-auto" />
+                <span className="block text-[11px] text-slate-500">{receipt.recordedBy || profile.managerName || 'الإدارة العامة'}</span>
+              </div>
+
+              <div className="space-y-6">
+                <span className="block font-bold text-slate-400">أمين الصندوق</span>
                 <div className="border-b border-dashed border-slate-700 w-24 mx-auto" />
                 <span className="block text-[11px] text-slate-500">التوقيع والختم</span>
               </div>
 
               <div className="space-y-6">
-                <span className="block font-bold text-slate-400">الإدارة المالية</span>
-                <div className="border-b border-dashed border-slate-700 w-24 mx-auto" />
-                <span className="block text-[11px] text-slate-500">{receipt.recordedBy || profile.managerName || 'أحمد إياد'}</span>
-              </div>
-
-              <div className="space-y-6">
-                <span className="block font-bold text-slate-400">
-                  {isBrokerCommission ? 'الوسيط المستلم نقداً' : 'المستثمر المستلم نقداً'}
-                </span>
+                <span className="block font-bold text-slate-400">المستلم</span>
                 <div className="border-b border-dashed border-slate-700 w-24 mx-auto" />
                 <span className="block text-[11px] text-slate-300 font-bold">{receipt.investorName}</span>
               </div>
-            </div>
-
-            {/* Footer Bar */}
-            <div className="pt-3 text-center text-[10px] text-slate-500 border-t border-slate-800/40 flex items-center justify-between">
-              <span>سند رسمي معتمد صادر من {profile.companyName} - ${profile.companyAddress}</span>
-              <span className="font-mono text-slate-600">AUTH-WTH-{receipt.receiptNo}</span>
             </div>
           </div>
         </div>

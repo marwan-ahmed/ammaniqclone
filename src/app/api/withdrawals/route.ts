@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { wallets, ledgerTransactions } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -67,15 +67,17 @@ export async function POST(req: Request) {
     if (!refNo) {
       try {
         const recentTxs = await db
-          .select({ referenceNo: ledgerTransactions.referenceNo })
+          .select({ referenceNo: ledgerTransactions.referenceNo, type: ledgerTransactions.type, description: ledgerTransactions.description })
           .from(ledgerTransactions)
+          .where(inArray(ledgerTransactions.type, ['PROFIT_DISTRIBUTION', 'EXPENSE']))
           .limit(500);
         const numericRefs = recentTxs
+          .filter((t) => t.type === 'PROFIT_DISTRIBUTION' || Boolean(t.description?.includes('سحب')))
           .map((t) => {
             const raw = String(t.referenceNo || '').trim();
             if (/^\d+$/.test(raw)) {
               const n = parseInt(raw, 10);
-              return !isNaN(n) && n > 0 ? n : null;
+              return !isNaN(n) && n > 0 && n < 1000 ? n : null;
             }
             return null;
           })

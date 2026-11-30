@@ -268,6 +268,18 @@ export interface TrashItem {
   notes?: string;
 }
 
+export interface InvestorLiabilitiesAudit {
+  canDelete: boolean;
+  reasons: string[];
+  activeContractsCount: number;
+  totalContractsCount: number;
+  remainingContractsDebtIQD: number;
+  walletBalanceIQD: number;
+  inventoryItemsCount: number;
+  totalInventoryUnits: number;
+  referredInvestorsCount: number;
+}
+
 export interface Employee {
   id: string;
   uid?: string; // Firebase User UID

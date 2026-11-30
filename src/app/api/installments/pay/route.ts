@@ -266,11 +266,31 @@ export async function POST(request: Request) {
           })
           .where(eq(wallets.id, referrerWallet.id));
 
+        // Compute next clean sequential referral commission voucher number (1, 2, 3, 4...)
+        let refVoucherNo = '1';
+        try {
+          const refRecords = await db
+            .select({ referenceNo: ledgerTransactions.referenceNo })
+            .from(ledgerTransactions)
+            .where(eq(ledgerTransactions.type, 'REFERRAL_COMMISSION'));
+          let maxRefNum = 0;
+          for (const t of refRecords) {
+            const raw = String(t.referenceNo || '').trim();
+            if (/^\d+$/.test(raw)) {
+              const n = parseInt(raw, 10);
+              if (!isNaN(n) && n > 0 && n < 1000 && n > maxRefNum) maxRefNum = n;
+            }
+          }
+          refVoucherNo = String(maxRefNum + 1);
+        } catch {
+          refVoucherNo = '1';
+        }
+
         // Insert referral ledger transaction
         await db
           .insert(ledgerTransactions)
           .values({
-            referenceNo: `REF-${Math.floor(1000 + Math.random() * 9000)}`,
+            referenceNo: refVoucherNo,
             date: now,
             type: 'REFERRAL_COMMISSION',
             fromWalletId: companyWallet.id,
@@ -296,12 +316,13 @@ export async function POST(request: Request) {
       .from(ledgerTransactions)
       .where(and(
         gte(ledgerTransactions.date, startOfYear),
-        lt(ledgerTransactions.date, endOfYear)
+        lt(ledgerTransactions.date, endOfYear),
+        eq(ledgerTransactions.type, 'PAYMENT_RECEIVED')
       ));
     let maxTxNum = 0;
     for (const t of txRecords) {
       const n = parseInt(String(t.referenceNo || '').replace(/\D/g, ''), 10);
-      if (!isNaN(n) && n > maxTxNum) maxTxNum = n;
+      if (!isNaN(n) && n < 1000 && n > maxTxNum) maxTxNum = n;
     }
     const payReferenceNo = String(maxTxNum + 1);
 

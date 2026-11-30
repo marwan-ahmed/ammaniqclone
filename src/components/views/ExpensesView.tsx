@@ -32,6 +32,7 @@ import { DocumentDateField } from '@/components/common/DocumentDateField';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
+import { usePermissions } from '@/context/PermissionContext';
 
 interface ExpensesViewProps {
   store: SimulationStore;
@@ -59,6 +60,7 @@ interface ExpensesViewProps {
     }
   ) => any;
   onDeleteExpense?: (expenseId: string) => any;
+  hasPermission?: (permissionId: string) => boolean;
 }
 
 type ExpenseCategory = 'رواتب' | 'إيجارات' | 'تسويق' | 'مصاريف نقل ولوجستيك' | 'صيانة' | 'نثريات' | 'أجهزة ومعدات' | 'رسوم حكومية وإدارية' | 'أخرى';
@@ -67,8 +69,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   store,
   onAddExpense,
   onEditExpense,
-  onDeleteExpense
+  onDeleteExpense,
+  hasPermission: propHasPermission
 }) => {
+  const { hasPermission: contextHasPermission } = usePermissions();
+  const hasPermission = propHasPermission || contextHasPermission;
   const profile = store.companyProfile || DEFAULT_COMPANY_REPORT_PROFILE;
   // Modal states
   const [showAddModal, setShowAddModal] = useState(false);
@@ -351,13 +356,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
         <div className="flex items-center gap-2.5">
           <PrivacyToggleButton />
-          <button
-            onClick={handleOpenAddModal}
-            className="flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-rose-500/20 active:scale-95 shrink-0"
-          >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
-            <span>تسجيل مصروف جديد</span>
-          </button>
+          {hasPermission('EXPENSES_MANAGE') && (
+            <button
+              onClick={handleOpenAddModal}
+              className="flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-slate-950 font-bold text-sm transition-all shadow-lg shadow-rose-500/20 active:scale-95 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
+              <span>تسجيل مصروف جديد</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -604,24 +611,28 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       </button>
 
                       {/* Edit */}
-                      <button
-                        onClick={() => handleOpenEditModal(exp)}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 text-[11px] font-bold border border-blue-500/20 transition-all"
-                        title="تعديل السند"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">تعديل</span>
-                      </button>
+                      {(hasPermission('EXPENSES_DELETE') || hasPermission('EXPENSES_MANAGE')) && (
+                        <button
+                          onClick={() => handleOpenEditModal(exp)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 text-[11px] font-bold border border-blue-500/20 transition-all cursor-pointer"
+                          title="تعديل السند"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">تعديل</span>
+                        </button>
+                      )}
 
                       {/* Delete */}
-                      <button
-                        onClick={() => handleOpenDeleteModal(exp)}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-[11px] font-bold border border-rose-500/20 transition-all"
-                        title="حذف القيد"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">حذف</span>
-                      </button>
+                      {hasPermission('EXPENSES_DELETE') && (
+                        <button
+                          onClick={() => handleOpenDeleteModal(exp)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-[11px] font-bold border border-rose-500/20 transition-all cursor-pointer"
+                          title="حذف القيد"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">حذف</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -912,8 +923,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <div className="flex items-center justify-between border-b-2 border-slate-900 pb-4">
                 <div>
                   <h2 className="text-xl font-black text-slate-900">{profile.companyName}</h2>
-                  <p className="text-xs text-slate-600 font-medium">{profile.companyAddress}</p>
-                  <p className="text-[11px] text-slate-500">{profile.companyActivity}</p>
+                  {(profile.companyAddress || profile.companyPhone) && (
+                    <p className="text-xs text-slate-600 font-medium">
+                      {[profile.companyAddress, profile.companyPhone ? `هاتف: ${profile.companyPhone}` : ''].filter(Boolean).join(' • ')}
+                    </p>
+                  )}
+                  {profile.companyActivity && (
+                    <p className="text-[11px] text-slate-500">{profile.companyActivity}</p>
+                  )}
                 </div>
                 <div className="text-left">
                   <div className="px-3 py-1 bg-rose-100 text-rose-900 font-bold text-xs rounded-lg border border-rose-300">
