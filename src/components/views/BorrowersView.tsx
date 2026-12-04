@@ -1340,7 +1340,7 @@ export const BorrowersView: React.FC<BorrowersViewProps> = ({
             <PrivacyMaskedAmount id="bor-top-financed" value={totalFinanced} label="إجمالي الذمم الممنوحة" size="lg" />
           </div>
           <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-400">
-            <span className="text-purple-400 font-bold">عقود تمويل قروض</span>
+            <span className="text-purple-400 font-bold">عقود تمويل بالتقسيط</span>
             <span>في سامراء والمحافظة</span>
           </div>
         </div>

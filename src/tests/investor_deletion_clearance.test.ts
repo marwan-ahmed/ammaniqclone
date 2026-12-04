@@ -260,4 +260,316 @@ test('Investor Deletion & Financial Liabilities Clearance Audit Suite', async (t
     assert.strictEqual(res.success, false);
     assert.strictEqual(res.message, 'المستثمر غير موجود');
   });
+
+  await t.test('blocks deletion when investor has active unpaid direct debts', () => {
+    const store = new SimulationStore();
+    const testInv = makeInvestor({
+      id: 'inv-active-dd',
+      name: 'مستثمر لديه دين مباشر نشط',
+      walletId: 'w-active-dd',
+    });
+    const testWallet = makeWallet({
+      id: 'w-active-dd',
+      ownerId: 'inv-active-dd',
+      ownerName: testInv.name,
+      balance: 0,
+    });
+    store.investors.push(testInv);
+    store.wallets.push(testWallet);
+    store.directDebts.push({
+      id: 'dd-active-1',
+      contractNumber: 'DD-1',
+      borrowerId: 'b-dd-1',
+      borrowerName: 'زبون دين مباشر',
+      investorId: 'inv-active-dd',
+      investorName: testInv.name,
+      inventoryItemId: 'none',
+      inventoryItemName: 'دين نقدي',
+      itemCostPriceIQD: 1000000,
+      profitMarginIQD: 0,
+      totalSalePriceIQD: 1000000,
+      financedAmountIQD: 1000000,
+      downPaymentIQD: 0,
+      monthlyInstallmentIQD: 500000,
+      monthsCount: 2,
+      startDate: '2026-01-01',
+      endDate: '2026-03-01',
+      status: 'ACTIVE',
+      schedules: [
+        {
+          id: 'dd-sch-1',
+          contractId: 'dd-active-1',
+          installmentNumber: 1,
+          dueDate: '2026-02-01',
+          amountIQD: 500000,
+          principalAmountIQD: 500000,
+          profitAmountIQD: 0,
+          investorProfitShareIQD: 0,
+          companyProfitShareIQD: 0,
+          status: 'PENDING',
+        },
+      ],
+    });
+
+    const audit = store.checkInvestorLiabilities('inv-active-dd');
+    assert.strictEqual(audit.canDelete, false);
+    assert.strictEqual(audit.activeDirectDebtsCount, 1);
+    assert.ok(audit.reasons.some((r) => r.includes('ديون مباشرة جارية')));
+
+    const deleteRes = store.deleteInvestor('inv-active-dd', '2026');
+    assert.strictEqual(deleteRes.success, false);
+  });
+
+  await t.test('auto-deletes completed contracts, completed direct debts, and ledger transactions when investor has 0 active obligations', () => {
+    const store = new SimulationStore();
+
+    const targetInv = makeInvestor({
+      id: 'inv-settled-1',
+      name: 'اسعد خليل',
+      phone: '0',
+      walletId: 'w-settled-1',
+      totalCapitalDeposited: 10000000,
+    });
+    const targetWallet = makeWallet({
+      id: 'w-settled-1',
+      ownerId: 'inv-settled-1',
+      ownerName: 'اسعد خليل',
+      balance: 0,
+    });
+
+    const otherInv = makeInvestor({
+      id: 'inv-other-1',
+      name: 'مستثمر آخر',
+      walletId: 'w-other-1',
+    });
+    const otherWallet = makeWallet({
+      id: 'w-other-1',
+      ownerId: 'inv-other-1',
+      ownerName: 'مستثمر آخر',
+      balance: 1000000,
+    });
+
+    const completedContract: InstallmentContract = {
+      id: 'cnt-completed-10',
+      contractNumber: '10',
+      borrowerId: 'b-mn',
+      borrowerName: 'م ن',
+      investorId: 'inv-settled-1',
+      investorName: 'اسعد خليل',
+      inventoryItemId: 'item-sold-1',
+      inventoryItemName: 'بضاعة ممولة',
+      itemCostPriceIQD: 10000000,
+      profitMarginIQD: 5000000,
+      totalSalePriceIQD: 15000000,
+      financedAmountIQD: 15000000,
+      downPaymentIQD: 0,
+      monthlyInstallmentIQD: 1250000,
+      monthsCount: 1,
+      startDate: '2026-01-01',
+      endDate: '2026-02-01',
+      status: 'COMPLETED',
+      schedules: [
+        {
+          id: 'sch-paid-10',
+          contractId: 'cnt-completed-10',
+          installmentNumber: 1,
+          dueDate: '2026-02-01',
+          amountIQD: 15000000,
+          principalAmountIQD: 10000000,
+          profitAmountIQD: 5000000,
+          investorProfitShareIQD: 3000000,
+          companyProfitShareIQD: 2000000,
+          status: 'PAID',
+          paidDate: '2026-02-01',
+        },
+      ],
+    };
+
+    store.investors.push(targetInv, otherInv);
+    store.wallets.push(targetWallet, otherWallet);
+    store.contracts.push(completedContract);
+    store.transactions.push(
+      {
+        id: 'tx-target-deposit',
+        referenceNo: 'DEP-1',
+        date: '2026-01-01',
+        type: 'DEPOSIT',
+        fromWalletId: 'w-settled-1',
+        fromWalletName: 'اسعد خليل',
+        toWalletId: 'w-settled-1',
+        toWalletName: 'اسعد خليل',
+        investorId: 'inv-settled-1',
+        amountIQD: 10000000,
+        description: 'إيداع رأس مال',
+      },
+      {
+        id: 'tx-target-payment',
+        referenceNo: 'PAY-10',
+        date: '2026-02-01',
+        type: 'PAYMENT_RECEIVED',
+        fromWalletId: 'external',
+        fromWalletName: 'م ن',
+        toWalletId: 'w-settled-1',
+        toWalletName: 'اسعد خليل',
+        investorId: 'inv-settled-1',
+        amountIQD: 15000000,
+        description: 'تحصيل قسط',
+      },
+      {
+        id: 'tx-other-investor',
+        referenceNo: 'DEP-2',
+        date: '2026-01-02',
+        type: 'DEPOSIT',
+        fromWalletId: 'w-other-1',
+        fromWalletName: 'مستثمر آخر',
+        toWalletId: 'w-other-1',
+        toWalletName: 'مستثمر آخر',
+        investorId: 'inv-other-1',
+        amountIQD: 1000000,
+        description: 'إيداع مستثمر آخر',
+      }
+    );
+
+    const audit = store.checkInvestorLiabilities('inv-settled-1');
+    assert.strictEqual(audit.canDelete, true);
+    assert.strictEqual(audit.activeContractsCount, 0);
+    assert.strictEqual(audit.completedContractsCount, 1);
+    assert.strictEqual(audit.relatedTransactionsCount, 2);
+
+    const deleteRes = store.deleteInvestor('inv-settled-1', '2026');
+    assert.strictEqual(deleteRes.success, true);
+
+    // Target investor, wallet, completed contract, and target transactions are removed
+    assert.strictEqual(store.investors.some((i) => i.id === 'inv-settled-1'), false);
+    assert.strictEqual(store.wallets.some((w) => w.id === 'w-settled-1'), false);
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-completed-10'), false);
+    assert.strictEqual(store.transactions.some((tx) => tx.id === 'tx-target-deposit'), false);
+    assert.strictEqual(store.transactions.some((tx) => tx.id === 'tx-target-payment'), false);
+
+    // Other investor's data MUST remain completely untouched
+    assert.strictEqual(store.investors.some((i) => i.id === 'inv-other-1'), true);
+    assert.strictEqual(store.transactions.some((tx) => tx.id === 'tx-other-investor'), true);
+
+    // Trash snapshot preserves completed contracts & transactions and restores cleanly
+    const trash = store.trashItems.find((tr) => tr.entityId === 'inv-settled-1');
+    assert.ok(trash);
+    const restoreRes = store.restoreFromTrash(trash.id);
+    assert.strictEqual(restoreRes.success, true);
+    assert.strictEqual(store.investors.some((i) => i.id === 'inv-settled-1'), true);
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-completed-10'), true);
+    assert.strictEqual(store.transactions.some((tx) => tx.id === 'tx-target-deposit'), true);
+  });
+
+  await t.test('deleteCompletedContract allows only settled contracts with valid passcode and does NOT re-add sold inventory', () => {
+    const store = new SimulationStore();
+    store.setAdminPasscode('7788');
+    store.setResetPasscode('7788');
+
+    const soldItem: InventoryItem = {
+      id: 'item-sold-0',
+      sku: 'SKU-SOLD',
+      name: 'جهاز مباع بالكامل',
+      category: 'أجهزة',
+      quantity: 0,
+      unitCostIQD: 1000000,
+      totalCostIQD: 0,
+      targetSellingPriceIQD: 1300000,
+      purchaseInvoiceId: '1',
+      purchaseDate: '2026-01-01',
+      status: 'FULLY_FINANCED',
+      investorId: 'inv-1',
+      investorName: 'مستثمر',
+    };
+    store.inventory.push(soldItem);
+
+    const activeContract: InstallmentContract = {
+      id: 'cnt-active-guard',
+      contractNumber: '20',
+      borrowerId: 'b-1',
+      borrowerName: 'زبون نشط',
+      investorId: 'inv-1',
+      investorName: 'مستثمر',
+      inventoryItemId: soldItem.id,
+      inventoryItemName: soldItem.name,
+      itemCostPriceIQD: 1000000,
+      profitMarginIQD: 300000,
+      totalSalePriceIQD: 1300000,
+      financedAmountIQD: 1300000,
+      downPaymentIQD: 0,
+      monthlyInstallmentIQD: 650000,
+      monthsCount: 2,
+      startDate: '2026-01-01',
+      endDate: '2026-03-01',
+      status: 'ACTIVE',
+      schedules: [
+        {
+          id: 'sch-a-1',
+          contractId: 'cnt-active-guard',
+          installmentNumber: 1,
+          dueDate: '2026-02-01',
+          amountIQD: 650000,
+          principalAmountIQD: 500000,
+          profitAmountIQD: 150000,
+          investorProfitShareIQD: 90000,
+          companyProfitShareIQD: 60000,
+          status: 'PAID',
+        },
+        {
+          id: 'sch-a-2',
+          contractId: 'cnt-active-guard',
+          installmentNumber: 2,
+          dueDate: '2026-03-01',
+          amountIQD: 650000,
+          principalAmountIQD: 500000,
+          profitAmountIQD: 150000,
+          investorProfitShareIQD: 90000,
+          companyProfitShareIQD: 60000,
+          status: 'PENDING',
+        },
+      ],
+    };
+
+    const completedContract: InstallmentContract = {
+      ...activeContract,
+      id: 'cnt-done-guard',
+      contractNumber: '21',
+      borrowerName: 'زبون مكتمل',
+      status: 'COMPLETED',
+      schedules: activeContract.schedules.map((s) => ({
+        ...s,
+        id: `${s.id}-done`,
+        contractId: 'cnt-done-guard',
+        status: 'PAID',
+        paidDate: '2026-02-01',
+      })),
+    };
+
+    store.contracts.push(activeContract, completedContract);
+
+    // 1. Rejects active contract even with valid passcode
+    const activeRes = store.deleteCompletedContract('cnt-active-guard', '7788');
+    assert.strictEqual(activeRes.success, false);
+    assert.ok(activeRes.message.includes('المكتملة'));
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-active-guard'), true);
+
+    // 2. Rejects wrong/default passcode on completed contract
+    const wrongPassRes = store.deleteCompletedContract('cnt-done-guard', '2026');
+    assert.strictEqual(wrongPassRes.success, false);
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-done-guard'), true);
+
+    // 3. Deletes completed contract with valid passcode without restoring sold inventory
+    const okRes = store.deleteCompletedContract('cnt-done-guard', '7788');
+    assert.strictEqual(okRes.success, true);
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-done-guard'), false);
+    assert.strictEqual(soldItem.quantity, 0, 'Completed contract deletion must NOT re-add sold goods to inventory');
+    assert.strictEqual(soldItem.status, 'FULLY_FINANCED');
+
+    // 4. Restoring completed contract from trash preserves inventory quantity at 0
+    const trash = store.trashItems.find((tr) => tr.entityId === 'cnt-done-guard');
+    assert.ok(trash);
+    const restoreRes = store.restoreFromTrash(trash.id);
+    assert.strictEqual(restoreRes.success, true);
+    assert.strictEqual(store.contracts.some((c) => c.id === 'cnt-done-guard'), true);
+    assert.strictEqual(soldItem.quantity, 0);
+  });
 });

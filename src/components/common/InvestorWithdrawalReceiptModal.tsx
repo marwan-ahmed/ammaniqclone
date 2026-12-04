@@ -238,11 +238,11 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
       copies === 2
         ? `
           <div class="two-copies-wrapper">
-            ${generateReceiptHTML('نسخة المستثمر (Original)')}
+            ${generateReceiptHTML()}
             <div class="scissors-divider">
               <span>✂----------------- خط قطع أصولي بين النسختين (نصف ورقة A4 = A5) -----------------✂</span>
             </div>
-            ${generateReceiptHTML('نسخة الإدارة المالية والحسابات (Copy)')}
+            ${generateReceiptHTML()}
           </div>
         `
         : generateReceiptHTML();

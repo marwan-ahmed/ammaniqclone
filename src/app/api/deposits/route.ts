@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { wallets, ledgerTransactions } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { wallets, ledgerTransactions, systemSettings } from '@/db/schema';
+import { eq, or } from 'drizzle-orm';
+import {
+  evaluateDepositAdjustment,
+  refreshAutoDepositDescription,
+} from '@/utils/depositAdjustment';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -129,11 +133,127 @@ export async function POST(req: Request) {
       message: `تم إيداع مبلغ ${depositAmount.toLocaleString('en-US')} د.ع بنجاح في ${wallet.ownerName}`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error depositing capital:', error);
+    const message = error instanceof Error ? error.message : 'فشل تسجيل عملية الإيداع في قاعدة البيانات';
     return NextResponse.json(
-      { success: false, error: error?.message || 'فشل تسجيل عملية الإيداع في قاعدة البيانات' },
+      { success: false, error: message },
       { status: 500 }
     );
+  }
+}
+
+class DepositEditError extends Error {
+  public readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function verifyAdminPasscode(inputPasscode: unknown): Promise<boolean> {
+  const inputPass = String(inputPasscode || '').trim();
+  if (!inputPass) return false;
+
+  const rows = await db
+    .select({ key: systemSettings.key, value: systemSettings.value })
+    .from(systemSettings)
+    .where(or(eq(systemSettings.key, 'admin_passcode'), eq(systemSettings.key, 'reset_passcode')));
+  const rowMap: Record<string, string> = {};
+  for (const row of rows) rowMap[row.key] = row.value;
+  const adminPass = (rowMap['admin_passcode'] || '2026').trim();
+  const resetPass = (rowMap['reset_passcode'] || adminPass).trim();
+  return inputPass === adminPass || inputPass === resetPass;
+}
+
+export async function PUT(req: Request) {
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      transactionId?: string;
+      newAmountIQD?: number | string;
+      passcode?: string;
+    };
+    const cleanTxId = typeof body.transactionId === 'string' ? body.transactionId.trim() : '';
+    if (!isUuid(cleanTxId)) {
+      return NextResponse.json({ success: false, error: 'معرّف قيد الإيداع غير صالح' }, { status: 400 });
+    }
+    const parsedAmount = Number(body.newAmountIQD);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return NextResponse.json({ success: false, error: 'مبلغ الإيداع الجديد يجب أن يكون رقماً صالحاً أكبر من صفر' }, { status: 400 });
+    }
+    if (!(await verifyAdminPasscode(body.passcode))) {
+      return NextResponse.json({ success: false, error: 'رمز الأمان غير صحيح. يرجى إدخال رمز الإدارة المعتمد لإتمام التعديل.' }, { status: 403 });
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [txRecord] = await tx
+        .select()
+        .from(ledgerTransactions)
+        .where(eq(ledgerTransactions.id, cleanTxId))
+        .limit(1);
+      if (!txRecord) throw new DepositEditError('قيد الإيداع غير موجود في قاعدة البيانات', 404);
+      if (txRecord.type !== 'DEPOSIT') {
+        throw new DepositEditError('لا يمكن تعديل هذا القيد لأنه ليس قيد إيداع رأس مال', 400);
+      }
+
+      const [wallet] = await tx
+        .select()
+        .from(wallets)
+        .where(eq(wallets.id, txRecord.toWalletId))
+        .limit(1);
+      if (!wallet) throw new DepositEditError('الصندوق المرتبط بهذا الإيداع غير موجود', 404);
+
+      const currentBalanceIQD = Number(wallet.balanceIQD);
+      const adjustment = evaluateDepositAdjustment({
+        oldAmountIQD: Number(txRecord.amountIQD),
+        newAmountIQD: parsedAmount,
+        currentBalanceIQD,
+        currentTotalCapitalIQD: Number(wallet.totalCapitalDepositedIQD),
+      });
+      if (!adjustment.valid) {
+        throw new DepositEditError(adjustment.error || 'تعذر تعديل مبلغ الإيداع', 400);
+      }
+
+      const [updatedWallet] = await tx
+        .update(wallets)
+        .set({
+          balanceIQD: adjustment.nextBalanceIQD.toFixed(2),
+          totalCapitalDepositedIQD: adjustment.nextTotalCapitalIQD.toFixed(2),
+          updatedAt: new Date(),
+        })
+        .where(eq(wallets.id, wallet.id))
+        .returning();
+
+      const [updatedTransaction] = await tx
+        .update(ledgerTransactions)
+        .set({
+          amountIQD: adjustment.newAmountIQD.toFixed(2),
+          description: refreshAutoDepositDescription(txRecord.description, adjustment.newAmountIQD),
+        })
+        .where(eq(ledgerTransactions.id, txRecord.id))
+        .returning();
+
+      return {
+        wallet: updatedWallet,
+        transaction: updatedTransaction,
+        previousAmount: adjustment.oldAmountIQD,
+        newAmount: adjustment.newAmountIQD,
+        deltaIQD: adjustment.deltaIQD,
+        previousBalance: currentBalanceIQD,
+        newBalance: adjustment.nextBalanceIQD,
+      };
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `تم تعديل مبلغ الإيداع بنجاح من ${Math.round(result.previousAmount).toLocaleString('en-US')} إلى ${Math.round(result.newAmount).toLocaleString('en-US')} د.ع`,
+      data: result,
+    });
+  } catch (error: unknown) {
+    if (error instanceof DepositEditError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
+    console.error('Error updating deposit amount:', error);
+    return NextResponse.json({ success: false, error: 'تعذر تعديل مبلغ الإيداع في قاعدة البيانات' }, { status: 500 });
   }
 }

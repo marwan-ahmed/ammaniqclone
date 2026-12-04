@@ -40,7 +40,8 @@ import {
   CheckCircle,
   AlertTriangle,
   RotateCcw,
-  Hash
+  Hash,
+  Trash2
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
 import { escapeReportHtml, getCompanyInitial, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
@@ -50,10 +51,12 @@ import {
   getContractNumber,
   getInvoiceNumber,
   getReceiptNumber,
-  getInvoiceTableItem
+  getInvoiceTableItem,
+  formatPromissoryTafqeet
 } from '@/components/common/ContractDocumentHubModal';
 import { formatNumber, formatDate, toEnglishDigits, formatIQD } from '@/utils/formatters';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
+import { SecurityConfirmationModal } from '@/components/common/SecurityConfirmationModal';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
@@ -80,6 +83,7 @@ interface InvoicesViewProps {
     quantity?: number;
   }) => any;
   onPaySchedule?: (contractId: string, scheduleId: string, customPaidAmountIQD?: number, paidDate?: string) => any;
+  onDeleteCompletedContract?: (contractId: string, passcode: string) => Promise<{ success: boolean; message: string }>;
   hasPermission?: (permissionId: string) => boolean;
 }
 
@@ -109,6 +113,7 @@ function tafqeetIQD(n: number): string {
   if (n >= 1000) {
     const thousands = Math.floor(n / 1000);
     n %= 1000;
+    if (words.length > 0) words += 'و';
     if (thousands === 1) words += 'ألف ';
     else if (thousands === 2) words += 'ألفان ';
     else if (thousands >= 3 && thousands <= 10) words += ones[thousands] + ' آلاف ';
@@ -151,6 +156,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   store,
   onCreateContract,
   onPaySchedule,
+  onDeleteCompletedContract,
   hasPermission: propHasPermission,
 }) => {
   const { hasPermission: contextHasPermission } = usePermissions();
@@ -188,6 +194,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [selectedContractForSchedules, setSelectedContractForSchedules] = useState<InstallmentContract | null>(null);
   const [selectedContractForInvoice, setSelectedContractForInvoice] = useState<InstallmentContract | null>(null);
   const [selectedContractForOfficialLandscape, setSelectedContractForOfficialLandscape] = useState<InstallmentContract | null>(null);
+  const [contractToDelete, setContractToDelete] = useState<InstallmentContract | null>(null);
   const [selectedScheduleForReceipt, setSelectedScheduleForReceipt] = useState<{
     contract: InstallmentContract;
     schedule: InstallmentScheduleItem;
@@ -198,7 +205,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   } | null>(null);
   const [paymentInputAmount, setPaymentInputAmount] = useState<string>('');
   const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [receiptPrintMode, setReceiptPrintMode] = useState<'DUAL' | 'CUSTOMER' | 'ADMIN'>('DUAL');
+  const [receiptPrintMode, setReceiptPrintMode] = useState<'DUAL' | 'SINGLE'>('DUAL');
 
   const [isNewContractModalOpen, setIsNewContractModalOpen] = useState(false);
   const [isSubmittingContract, setIsSubmittingContract] = useState(false);
@@ -1711,6 +1718,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             <span className="hidden sm:inline">جدول بالعرض</span>
                           </button>
                         )}
+
+                        {/* Delete Completed Contract Only (Passcode-Protected) */}
+                        {isCompleted && (hasPermission('CONTRACTS_CREATE') || hasPermission('TRASH_MANAGE')) && (
+                          <button
+                            type="button"
+                            onClick={() => setContractToDelete(c)}
+                            className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-all flex items-center gap-1 text-xs cursor-pointer"
+                            title="حذف العقد المكتمل ونقله لسلة المهملات"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">حذف</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1870,6 +1890,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                                   <TableIcon className="w-3.5 h-3.5" />
                                 </button>
                               )}
+                              {isCompleted && (hasPermission('CONTRACTS_CREATE') || hasPermission('TRASH_MANAGE')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setContractToDelete(c)}
+                                  className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+                                  title="حذف العقد المكتمل ونقله لسلة المهملات"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2003,13 +2033,188 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
       )}
 
-      {/* MODAL 1: Official Printable Sales Invoice Modal (Pixel-perfect replica of attached sales invoice image) */}
+      {/* MODAL 1: Official Printable Sales Invoice Modal (Unified A4 Portrait Receipt Design) */}
       {selectedContractForInvoice && (() => {
         const c = selectedContractForInvoice;
-        const item = store.inventory.find((i) => i.id === c.inventoryItemId);
         const borrower = store.borrowers.find((b) => b.id === c.borrowerId);
+        const guarantor = borrower?.guarantors?.[0];
         const invoiceNo = getInvoiceNumber(c);
+        const contractNo = getContractNumber(c);
         const invoiceItem = getInvoiceTableItem(c);
+        const companyMetaParts = [
+          profile.companyAddress,
+          profile.companyPhone ? `هاتف: ${profile.companyPhone}` : ''
+        ].filter(Boolean);
+        const formattedBorrowerAddress = (() => {
+          const city = (borrower?.city || 'سامراء').trim();
+          const rawAddr = (borrower?.address || '').replace(/\s*-\s*$/, '').trim();
+          if (!rawAddr) return city;
+          if (rawAddr.startsWith(city)) return rawAddr;
+          return `${city} - ${rawAddr}`;
+        })();
+
+        const handlePrintStandaloneInvoice = () => {
+          const printableEl = document.getElementById('printable-standalone-a4-invoice');
+          if (!printableEl) {
+            window.print();
+            return;
+          }
+
+          const existingIframe = document.getElementById('print-standalone-invoice-iframe');
+          if (existingIframe) existingIframe.remove();
+
+          const iframe = document.createElement('iframe');
+          iframe.id = 'print-standalone-invoice-iframe';
+          iframe.style.position = 'fixed';
+          iframe.style.right = '0';
+          iframe.style.bottom = '0';
+          iframe.style.width = '0';
+          iframe.style.height = '0';
+          iframe.style.border = 'none';
+          iframe.style.zIndex = '-9999';
+          document.body.appendChild(iframe);
+
+          const doc = iframe.contentWindow?.document;
+          if (!doc) {
+            window.print();
+            return;
+          }
+
+          doc.open();
+          doc.write(`
+            <!DOCTYPE html>
+            <html dir="rtl" lang="ar">
+            <head>
+              <meta charset="utf-8" />
+              <title>فاتورة بيع بالتقسيط رقم ${escapeReportHtml(invoiceNo)}</title>
+              <style>
+                @page { size: A4 portrait; margin: 10mm; }
+                *, *::before, *::after {
+                  box-sizing: border-box;
+                  margin: 0;
+                  padding: 0;
+                  font-family: 'Segoe UI', Tahoma, 'Tajawal', Arial, sans-serif;
+                }
+                body {
+                  background: #ffffff !important;
+                  color: #000000 !important;
+                  direction: rtl;
+                  text-align: right;
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
+                }
+                .standalone-a4-invoice {
+                  width: 100%;
+                  max-width: 190mm;
+                  margin: 0 auto;
+                  border: 2px solid #000;
+                  border-radius: 10px;
+                  padding: 20px 22px;
+                  background: #ffffff;
+                  font-size: 12px;
+                  line-height: 1.5;
+                }
+                .standalone-a4-invoice > * + * { margin-top: 16px; }
+                .invoice-header {
+                  display: grid;
+                  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.85fr);
+                  align-items: center;
+                  gap: 12px;
+                  border-bottom: 2px solid #000;
+                  padding-bottom: 12px;
+                }
+                .invoice-header-right { text-align: right; }
+                .invoice-company-name { font-size: 17px; font-weight: 900; color: #000; line-height: 1.3; }
+                .invoice-company-meta { font-size: 10.5px; color: #374151; font-weight: 600; margin-top: 2px; }
+                .invoice-header-center { text-align: center; }
+                .invoice-badge-box {
+                  display: inline-block;
+                  border: 2px solid #000;
+                  border-radius: 8px;
+                  padding: 6px 16px;
+                  background: #ffffff;
+                }
+                .invoice-badge-title { font-size: 13px; font-weight: 900; color: #000; display: block; }
+                .invoice-header-left {
+                  text-align: left;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: flex-end;
+                  gap: 3px;
+                }
+                .invoice-number-line { font-size: 13px; font-weight: 900; color: #000; white-space: nowrap; }
+                .invoice-date-line { font-size: 11px; font-weight: 700; color: #374151; white-space: nowrap; }
+                .grid { display: grid; }
+                .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+                .gap-4 { gap: 16px; }
+                .gap-10 { gap: 40px; }
+                .flex { display: flex; }
+                .flex-col { flex-direction: column; }
+                .items-center { align-items: center; }
+                .justify-between { justify-content: space-between; }
+                .space-y-1\\.5 > * + * { margin-top: 6px; }
+                .space-y-2 > * + * { margin-top: 8px; }
+                .border { border: 1px solid #000; }
+                .border-2 { border: 2px solid #000; }
+                .border-b { border-bottom: 1px solid #e5e7eb; }
+                .border-t-2 { border-top: 2px solid #000; }
+                .border-r { border-right: 1px solid #d1d5db; }
+                .rounded-lg { border-radius: 8px; }
+                .rounded-xl { border-radius: 10px; }
+                .p-3\\.5 { padding: 12px 14px; }
+                .px-4 { padding-left: 14px; padding-right: 14px; }
+                .py-2\\.5 { padding-top: 9px; padding-bottom: 9px; }
+                .pr-4 { padding-right: 16px; }
+                .pb-1\\.5 { padding-bottom: 6px; }
+                .pt-1 { padding-top: 4px; }
+                .pt-6 { padding-top: 24px; }
+                .mt-6 { margin-top: 24px; }
+                .bg-gray-50 { background: #f9fafb !important; }
+                .bg-gray-100 { background: #f3f4f6 !important; }
+                .bg-white { background: #ffffff !important; }
+                .text-right { text-align: right; }
+                .text-left { text-align: left; }
+                .text-center { text-align: center; }
+                .text-xs { font-size: 11.5px; }
+                .text-sm { font-size: 13px; }
+                .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+                .font-semibold { font-weight: 600; }
+                .font-bold { font-weight: 700; }
+                .font-extrabold { font-weight: 800; }
+                .font-black { font-weight: 900; }
+                .text-black { color: #000000; }
+                .text-gray-700 { color: #374151; }
+                .whitespace-nowrap { white-space: nowrap; }
+                table { width: 100%; border-collapse: collapse; border: 1.5px solid #000; text-align: center; font-size: 12px; }
+                th, td { border: 1px solid #000; padding: 8px 10px; }
+                thead tr { background: #f3f4f6 !important; font-weight: 900; }
+                .invoice-signatures {
+                  display: grid;
+                  grid-template-columns: repeat(2, minmax(0, 1fr));
+                  gap: 40px;
+                  padding-top: 20px;
+                  margin-top: 20px;
+                  border-top: 2px solid #000;
+                  text-align: center;
+                  font-size: 12.5px;
+                  font-weight: 800;
+                }
+                .invoice-sig-col { display: flex; flex-direction: column; align-items: center; }
+                .invoice-sig-line { width: 70%; height: 34px; border-bottom: 1px dashed #4b5563; margin-top: 8px; }
+              </style>
+            </head>
+            <body>
+              ${printableEl.innerHTML}
+            </body>
+            </html>
+          `);
+          doc.close();
+
+          setTimeout(() => {
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+          }, 250);
+        };
 
         return (
           <div
@@ -2026,16 +2231,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     <Printer className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-white text-base">فاتورة بيع رسمية (A4 Portrait - 210mm × 297mm)</h3>
-                    <p className="text-xs text-slate-400">مطابقة للنموذج المرفق مع التفقيط والباركود والعبارة القانونية</p>
+                    <h3 className="font-bold text-white text-base">فاتورة بيع بالتقسيط (A4 عمودي)</h3>
+                    <p className="text-xs text-slate-400">فاتورة بيع رسمية موحّدة التصميم للطباعة على ورقة A4 كاملة</p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
                   {/* Print / PDF Button */}
                   <button
-                    onClick={() => window.print()}
-                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/10"
+                    onClick={handlePrintStandaloneInvoice}
+                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/10 cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
                     <span>طباعة / PDF (A4 العمودي)</span>
@@ -2044,7 +2249,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   {/* XLSX Export Button */}
                   <button
                     onClick={() => exportInvoiceXLSX(c)}
-                    className="px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-blue-500/10"
+                    className="px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-blue-500/10 cursor-pointer"
                   >
                     <FileSpreadsheet className="w-4 h-4" />
                     <span>تصدير Excel (XLSX)</span>
@@ -2053,7 +2258,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   {/* CSV Export Button */}
                   <button
                     onClick={() => exportInvoiceCSV(c)}
-                    className="px-4 py-2 rounded-xl bg-purple-500 hover:bg-purple-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-purple-500/10"
+                    className="px-4 py-2 rounded-xl bg-purple-500 hover:bg-purple-400 text-slate-950 text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-purple-500/10 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>تصدير CSV</span>
@@ -2061,153 +2266,151 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
                   <button
                     onClick={() => setSelectedContractForInvoice(null)}
-                    className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors mr-2"
+                    className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors mr-2 cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
               </div>
 
-              {/* Printable Sales Invoice Body (Exact organized replica of sales invoice) */}
-              <div className="flex-1 overflow-y-auto p-8 bg-white text-black font-sans print-a4-portrait-container">
-                <div className="w-full max-w-[190mm] mx-auto border-2 border-black rounded-xl p-6 space-y-6 text-[12px] leading-tight text-black bg-white shadow-sm">
-                  
-                  {/* Top Header Row */}
-                  <div className="flex items-start justify-between border-b-2 border-black pb-4">
-                    {/* Right Company Info */}
-                    <div className="text-right space-y-1">
-                      <h2 className="text-xl font-black text-black tracking-tight">{profile.companyName}</h2>
-                      <p className="text-xs text-gray-800 font-bold">{profile.companyActivity}</p>
-                      <p className="text-xs text-gray-700">{profile.companyAddress}</p>
-                      {profile.companyPhone && (
-                        <p className="text-xs text-black font-mono font-extrabold tracking-wider">{profile.companyPhone}</p>
+              {/* Printable Sales Invoice Body (Unified Official Receipt Design - A4 Portrait) */}
+              <div id="printable-standalone-a4-invoice" className="flex-1 overflow-y-auto p-6 sm:p-8 bg-white text-black font-sans print-a4-portrait-container">
+                <div dir="rtl" className="standalone-a4-invoice w-full max-w-[190mm] mx-auto border-2 border-black rounded-xl p-6 space-y-5 text-[12px] leading-relaxed text-black bg-white shadow-none text-right">
+                  {/* Unified 3-Column Header (Right: Company | Center: Document Title | Left: Number & Date) */}
+                  <div className="invoice-header grid grid-cols-3 items-center gap-3 border-b-2 border-black pb-3">
+                    <div className="invoice-header-right text-right space-y-0.5">
+                      <h2 className="invoice-company-name text-lg font-black text-black leading-tight">{profile.companyName}</h2>
+                      {profile.companyActivity && (
+                        <p className="invoice-company-meta text-[11px] text-gray-800 font-semibold">{profile.companyActivity}</p>
+                      )}
+                      {companyMetaParts.length > 0 && (
+                        <p className="invoice-company-meta text-[10.5px] text-gray-700 font-semibold">{companyMetaParts.join(' | ')}</p>
                       )}
                     </div>
 
-                    {/* Left Brand Logo Box */}
-                    <div className="text-left flex flex-col items-end">
-                      <div className="w-14 h-14 bg-black text-white font-black rounded-xl flex items-center justify-center text-3xl shadow-md border-2 border-black">
-                        {getCompanyInitial(profile.companyName)}
+                    <div className="invoice-header-center text-center">
+                      <div className="invoice-badge-box inline-block border-2 border-black px-4 py-1.5 rounded-lg bg-white">
+                        <span className="invoice-badge-title text-sm font-black text-black block">فاتورة بيع بالتقسيط</span>
                       </div>
-                      <span className="text-[11px] font-black text-black mt-1.5 max-w-[160px] text-left leading-tight">{profile.companyName}</span>
+                    </div>
+
+                    <div className="invoice-header-left text-left flex flex-col items-end space-y-1">
+                      <div className="invoice-number-line text-sm font-black text-black whitespace-nowrap">
+                        فاتورة رقم: <span className="font-mono font-black">{invoiceNo}</span>
+                      </div>
+                      <div className="invoice-date-line text-xs font-bold text-gray-700 whitespace-nowrap">
+                        التاريخ: <span className="font-mono">{c.startDate}</span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Customer Info & Invoice Details Box */}
-                  <div className="bg-gray-50 border border-black rounded-xl p-4 flex items-start justify-between text-xs">
-                    {/* Right Customer Info */}
+                  {/* Customer & Guarantor Info Box */}
+                  <div className="border border-black rounded-xl p-3.5 grid grid-cols-2 gap-4 text-xs bg-white">
                     <div className="space-y-1.5 text-right">
-                      <p className="font-bold text-black"><span className="font-black text-gray-700">اسم العميل :</span> <strong className="text-sm font-black text-black">{c.borrowerName}</strong></p>
-                      <p className="font-bold text-black"><span className="font-black text-gray-700">العنوان :</span> <span className="font-bold">{borrower?.city || 'سامراء'}</span></p>
+                      <p>
+                        <span className="font-bold text-gray-700">اسم العميل :</span>{' '}
+                        <strong className="font-black text-black text-sm">{c.borrowerName}</strong>
+                      </p>
+                      <p>
+                        <span className="font-bold text-gray-700">العنوان :</span>{' '}
+                        <span className="font-semibold text-black">{formattedBorrowerAddress}</span>
+                      </p>
+                      <p>
+                        <span className="font-bold text-gray-700">الهاتف :</span>{' '}
+                        <span className="font-mono font-bold text-black">{borrower?.phone || '—'}</span>
+                      </p>
                     </div>
-
-                    {/* Left Invoice Ref & Type */}
-                    <div className="space-y-1.5 text-right border-r border-gray-300 pr-6">
-                      <h1 className="text-base font-black text-black tracking-wide font-sans">فاتورة رقم: <span className="font-mono">{invoiceNo}</span></h1>
-                      <p className="font-bold text-black text-xs font-sans"><span className="font-black text-gray-700">نوع الفاتورة :</span> <span className="font-extrabold">اقساط</span></p>
-                      <p className="font-bold text-black text-xs font-sans"><span className="font-black text-gray-700">التاريخ :</span> <span className="font-mono font-bold">{c.startDate}</span></p>
+                    <div className="space-y-1.5 text-right border-r border-gray-300 pr-4">
+                      <p>
+                        <span className="font-bold text-gray-700">الكفيل الضامن :</span>{' '}
+                        <strong className="font-bold text-black">{guarantor?.name || 'لا يوجد'}</strong>
+                      </p>
+                      <p>
+                        <span className="font-bold text-gray-700">نوع الفاتورة :</span>{' '}
+                        <span className="font-bold text-black">أقساط شهرية ({c.monthsCount} شهر)</span>
+                      </p>
+                      <p>
+                        <span className="font-bold text-gray-700">رقم العقد :</span>{' '}
+                        <span className="font-mono font-bold text-black">#{contractNo}</span>
+                      </p>
                     </div>
                   </div>
 
                   {/* Products Table */}
                   <div>
-                    <table className="w-full text-center border-collapse border-2 border-black text-xs">
+                    <table className="w-full text-center border-collapse border border-black text-xs">
                       <thead>
-                        <tr className="bg-black text-white font-black border-b-2 border-black">
-                          <th className="border border-black py-2.5 px-2 w-10">ت</th>
-                          <th className="border border-black py-2.5 px-2 text-right">اسم المادة</th>
-                          <th className="border border-black py-2.5 px-2 w-16">العدد</th>
-                          <th className="border border-black py-2.5 px-2 w-20">الوحدة</th>
-                          <th className="border border-black py-2.5 px-2 w-36">سعر الوحدة</th>
-                          <th className="border border-black py-2.5 px-2 w-36">الاجمالي</th>
+                        <tr className="bg-gray-100 border-b-2 border-black font-black text-black">
+                          <th className="border border-black py-2.5 px-2 w-10 whitespace-nowrap">ت</th>
+                          <th className="border border-black py-2.5 px-3 text-right">اسم المادة</th>
+                          <th className="border border-black py-2.5 px-2 w-16 whitespace-nowrap">العدد</th>
+                          <th className="border border-black py-2.5 px-2 w-20 whitespace-nowrap">الوحدة</th>
+                          <th className="border border-black py-2.5 px-3 w-32 whitespace-nowrap">سعر الوحدة</th>
+                          <th className="border border-black py-2.5 px-3 w-32 whitespace-nowrap">الاجمالي</th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr className="border-b-2 border-black font-bold">
-                          <td className="border border-black py-3 px-2 font-mono">{invoiceItem.index}</td>
-                          <td className="border border-black py-3 px-2 font-extrabold text-right pr-4">{invoiceItem.itemName}</td>
-                          <td className="border border-black py-3 px-2 font-mono">{invoiceItem.quantity}</td>
-                          <td className="border border-black py-3 px-2">{invoiceItem.unit}</td>
-                          <td className="border border-black py-3 px-2 font-mono font-black">{formatNumber(invoiceItem.unitPriceIQD)}</td>
-                          <td className="border border-black py-3 px-2 font-mono font-black">{formatNumber(invoiceItem.totalPriceIQD)}</td>
+                        <tr className="border-b border-black font-bold">
+                          <td className="border border-black py-2.5 px-2 font-mono">{invoiceItem.index}</td>
+                          <td className="border border-black py-2.5 px-3 font-extrabold text-right pr-4">{invoiceItem.itemName}</td>
+                          <td className="border border-black py-2.5 px-2 font-mono">{invoiceItem.quantity}</td>
+                          <td className="border border-black py-2.5 px-2">{invoiceItem.unit}</td>
+                          <td className="border border-black py-2.5 px-3 font-mono font-black whitespace-nowrap">{formatNumber(invoiceItem.unitPriceIQD)}</td>
+                          <td className="border border-black py-2.5 px-3 font-mono font-black whitespace-nowrap">{formatNumber(invoiceItem.totalPriceIQD)}</td>
                         </tr>
                       </tbody>
                     </table>
                   </div>
 
-                  {/* Financial Calculations & Customer Balances Block */}
-                  <div className="grid grid-cols-2 gap-4 pt-1 text-xs font-bold">
-                    {/* Right Side: Customer Balances & Tafqeet */}
-                    <div className="border border-black rounded-xl p-3.5 space-y-2 bg-gray-50/70 text-right">
-                      <div className="flex items-center justify-between border-b border-gray-300 pb-1">
-                        <span className="text-gray-700">رصيد العميل السابق :</span>
-                        <span className="font-mono text-sm font-black">0</span>
+                  {/* Financial Breakdown Grid */}
+                  <div className="grid grid-cols-2 gap-4 text-xs font-bold">
+                    <div className="border border-black rounded-xl p-3.5 space-y-2 bg-white text-right">
+                      <div className="flex items-center justify-between border-b border-gray-200 pb-1.5">
+                        <span className="text-gray-700">الدفعة النقدية المقدمة:</span>
+                        <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.downPaymentIQD)} د.ع</span>
                       </div>
-                      <div className="flex items-center justify-between border-b border-gray-300 pb-1">
-                        <span className="text-gray-700">المبلغ الواصل :</span>
-                        <div className="flex items-center gap-3 font-mono text-sm font-black">
-                          <span>$ 0</span>
-                          <span>|</span>
-                          <span>دينار 0</span>
-                        </div>
+                      <div className="flex items-center justify-between border-b border-gray-200 pb-1.5">
+                        <span className="text-gray-700">عدد الأقساط الشهرية:</span>
+                        <span className="font-mono font-black text-black whitespace-nowrap">{c.monthsCount} شهر</span>
                       </div>
-                      <div className="flex items-center justify-between pt-0.5">
-                        <span className="text-black font-extrabold">رصيد العميل الحالي :</span>
-                        <span className="font-mono text-base font-black">{formatNumber(c.totalSalePriceIQD)}</span>
-                      </div>
-
-                      {/* Tafqeet Box */}
-                      <div className="border-t-2 border-black pt-2 text-xs font-black text-black bg-white p-2 rounded border border-gray-300 text-center">
-                        {tafqeetIQD(c.totalSalePriceIQD)}
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-black font-extrabold">المبلغ المتبقي بالتقسيط:</span>
+                        <span className="font-mono text-sm font-black text-black whitespace-nowrap">{formatNumber(c.financedAmountIQD)} د.ع</span>
                       </div>
                     </div>
 
-                    {/* Left Side: Net Financial Totals */}
-                    <div className="border border-black rounded-xl p-3.5 space-y-2.5 bg-gray-50/70 text-left">
-                      <div className="flex items-center justify-between border-b border-gray-300 pb-1">
-                        <span className="text-gray-700 font-bold">دينار المبلغ الاجمالي :</span>
-                        <span className="font-mono text-sm font-black">{formatNumber(c.totalSalePriceIQD)}</span>
+                    <div className="border border-black rounded-xl p-3.5 space-y-2 bg-white text-right">
+                      <div className="flex items-center justify-between border-b border-gray-200 pb-1.5">
+                        <span className="text-gray-700 font-bold">المبلغ الإجمالي:</span>
+                        <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
                       </div>
-                      <div className="flex items-center justify-between border-b border-gray-300 pb-1">
-                        <span className="text-gray-700 font-bold">اجمالي الخصم :</span>
-                        <span className="font-mono text-sm font-black">0</span>
+                      <div className="flex items-center justify-between border-b border-gray-200 pb-1.5">
+                        <span className="text-gray-700 font-bold">القسط الشهري:</span>
+                        <span className="font-mono font-black text-black whitespace-nowrap">{formatNumber(c.monthlyInstallmentIQD)} د.ع</span>
                       </div>
-                      
-                      <div className="border-t-2 border-black pt-2 flex items-center justify-between text-base font-black bg-white p-2 rounded border border-gray-300">
-                        <span>المبلغ الصافي :</span>
-                        <span className="font-mono">{formatNumber(c.totalSalePriceIQD)}</span>
+                      <div className="flex items-center justify-between pt-1 text-sm font-black">
+                        <span>المبلغ الصافي:</span>
+                        <span className="font-mono whitespace-nowrap">{formatNumber(c.totalSalePriceIQD)} د.ع</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Invoice Footer Block */}
-                  <div className="pt-12 border-t border-gray-400 grid grid-cols-3 gap-4 items-end text-[11px] font-bold">
-                    {/* Right: Notes & Items count */}
-                    <div className="space-y-1 text-right">
-                      <p><span className="text-gray-700">الملاحظات :</span> عقد بيع بالتقسيط</p>
-                      <p><span className="text-gray-700">عدد المنتجات :</span> 1</p>
-                      <p className="text-[10px] text-gray-600 font-mono mt-2">{new Date().toLocaleDateString('en-CA')} 6:01 PM</p>
-                    </div>
-
-                    {/* Center: Receipt Creator & Representative */}
-                    <div className="space-y-1 text-center border-x border-gray-200 px-2">
-                      <p><span className="text-gray-700">منظم الوصل :</span> <strong className="font-black">الحسابات</strong></p>
-                      <p><span className="text-gray-700">المندوب :</span> ...</p>
-                      <p className="text-[10px] text-gray-600 font-mono mt-2">{new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' })} 6:06 PM</p>
-                    </div>
-
-                    {/* Left: Barcode Graphic & Legal Disclaimer */}
-                    <div className="space-y-1.5 text-left flex flex-col items-end">
-                      {/* Barcode representation */}
-                      <div className="font-mono text-center border-b-2 border-black pb-1 px-3">
-                        <div className="tracking-[4px] font-black text-xl">|||| ||||| || ||| ||||</div>
-                        <span className="text-[10px] font-black block mt-0.5 font-sans">رقم الفاتورة: <span className="font-mono">{invoiceNo}</span></span>
-                      </div>
-                      <p className="text-xs font-black text-black mt-1">الخطأ والسهو مرجوع للطرفين</p>
-                      <p className="text-[10px] text-gray-500 font-mono">صفحة 1 من 1</p>
-                    </div>
+                  {/* Unified Tafqeet Bar */}
+                  <div className="border border-black rounded-lg px-4 py-2.5 text-xs font-bold text-center bg-gray-50">
+                    المبلغ كتابةً: <span className="font-black text-black">{formatPromissoryTafqeet(c.totalSalePriceIQD)}</span>
                   </div>
 
+                  {/* Clean Official Signatures Footer */}
+                  <div className="invoice-signatures pt-6 mt-6 border-t-2 border-black grid grid-cols-2 gap-10 text-center text-xs font-extrabold">
+                    <div className="invoice-sig-col flex flex-col items-center">
+                      <span className="text-black">توقيع المشتري</span>
+                      <div className="invoice-sig-line w-48 border-b border-dashed border-gray-500 mt-8" />
+                    </div>
+                    <div className="invoice-sig-col flex flex-col items-center">
+                      <span className="text-black">الادارة</span>
+                      <div className="invoice-sig-line w-48 border-b border-dashed border-gray-500 mt-8" />
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3526,11 +3729,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         // 5. Current Balance: Remaining debt after deducting this payment
         const currentBalanceIQD = Math.max(0, previousBalanceIQD - currentPaidAmountIQD);
 
-        const renderReceiptVoucher = (
-          copyType: 'CUSTOMER' | 'ADMIN',
-          badgeText: string,
-          subText: string
-        ) => (
+        const renderReceiptVoucher = () => (
           <div className="border-2 border-black rounded-2xl p-4 bg-white space-y-2.5 text-black a5-voucher-box shadow-none">
             {/* Top Header Row inside Voucher */}
             <div className="flex items-start justify-between border-b border-gray-300 pb-2">
@@ -3544,11 +3743,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 )}
               </div>
 
-              {/* Center Copy Badge */}
+              {/* Center Document Title Badge */}
               <div className="text-center pt-0.5">
-                <div className="border-2 border-black px-3.5 py-1 rounded-xl bg-gray-50 text-center">
-                  <span className="text-xs font-black text-black block">{badgeText}</span>
-                  <span className="text-[9px] text-gray-700 font-bold block">{subText}</span>
+                <div className="border-2 border-black px-3.5 py-1.5 rounded-xl bg-gray-50 text-center">
+                  <span className="text-xs font-black text-black block">وصل تسديد قسط</span>
                 </div>
               </div>
 
@@ -3664,8 +3862,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     <Receipt className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-white text-base">وصل تسديد قسط رسمي (نسخة الزبون + نسخة الإدارة)</h3>
-                    <p className="text-xs text-slate-400">سند مالي رسمي معتمد لتسليم المشتري نسخته وحفظ نسخة في الإدارة</p>
+                    <h3 className="font-bold text-white text-base">وصل تسديد قسط رسمي</h3>
+                    <p className="text-xs text-slate-400">سند مالي رسمي معتمد لتسديد الأقساط</p>
                   </div>
                 </div>
 
@@ -3680,29 +3878,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    نسختين معاً (زبون + إدارة)
+                    نسختين في ورقة A4
                   </button>
                   <button
                     type="button"
-                    onClick={() => setReceiptPrintMode('CUSTOMER')}
+                    onClick={() => setReceiptPrintMode('SINGLE')}
                     className={`px-3 py-1 rounded-lg font-bold text-xs transition-all ${
-                      receiptPrintMode === 'CUSTOMER'
+                      receiptPrintMode === 'SINGLE'
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    نسخة الزبون فقط
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReceiptPrintMode('ADMIN')}
-                    className={`px-3 py-1 rounded-lg font-bold text-xs transition-all ${
-                      receiptPrintMode === 'ADMIN'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    نسخة الإدارة فقط
+                    نسخة واحدة (A5)
                   </button>
                 </div>
 
@@ -3713,7 +3900,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/10 active:scale-95"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>طباعة الوصل ({receiptPrintMode === 'DUAL' ? 'نسختين: زبون + إدارة' : receiptPrintMode === 'CUSTOMER' ? 'نسخة الزبون' : 'نسخة الإدارة'})</span>
+                    <span>طباعة الوصل ({receiptPrintMode === 'DUAL' ? 'نسختين A4' : 'نسخة واحدة A5'})</span>
                   </button>
 
                   {/* Export XLSX Button */}
@@ -3748,24 +3935,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               {/* Printable Official Document Body */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-white text-black font-sans print-a5-landscape-container">
                 <div className="w-full max-w-[200mm] mx-auto space-y-3 text-[12px] leading-snug text-black">
-                  {/* TOP VOUCHER: Customer Copy */}
-                  {(receiptPrintMode === 'DUAL' || receiptPrintMode === 'CUSTOMER') && (
-                    renderReceiptVoucher('CUSTOMER', 'نسخة الزبون (أصلية)', 'سند استلام للمشتري')
-                  )}
+                  {/* TOP VOUCHER */}
+                  {renderReceiptVoucher()}
 
                   {/* SCISSORS CUT DIVIDER (Shown in DUAL mode) */}
                   {receiptPrintMode === 'DUAL' && (
                     <div className="scissors-cut-divider py-1 flex items-center justify-center gap-2 text-[9.5px] font-bold text-gray-700 border-y border-dashed border-gray-400 bg-white my-2">
                       <Scissors className="w-4 h-4 text-gray-700" />
-                      <span className="tracking-widest">----------------- خط القص والفصل (نسخة الزبون بالأعلى / نسخة الإدارة بالأسفل) -----------------</span>
+                      <span className="tracking-widest">----------------- خط القص والفصل -----------------</span>
                       <Scissors className="w-4 h-4 text-gray-700 rotate-180" />
                     </div>
                   )}
 
-                  {/* BOTTOM VOUCHER: Company / Admin Copy */}
-                  {(receiptPrintMode === 'DUAL' || receiptPrintMode === 'ADMIN') && (
-                    renderReceiptVoucher('ADMIN', 'نسخة الإدارة والحسابات (سند حفظ)', 'أرشيف الشركة والمحاسبة')
-                  )}
+                  {/* BOTTOM VOUCHER */}
+                  {receiptPrintMode === 'DUAL' && renderReceiptVoucher()}
                 </div>
               </div>
             </div>
@@ -3874,6 +4057,51 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Security Confirmation Modal for Deleting Completed Contract Only */}
+      <SecurityConfirmationModal
+        isOpen={!!contractToDelete}
+        onClose={() => setContractToDelete(null)}
+        onConfirm={async (enteredPasscode) => {
+          if (!contractToDelete) return;
+          const pass = (enteredPasscode || '').trim();
+          if (onDeleteCompletedContract) {
+            const result = await onDeleteCompletedContract(contractToDelete.id, pass);
+            if (!result.success) {
+              throw new Error(result.message || 'تعذر حذف العقد المكتمل');
+            }
+          } else {
+            const res = await fetch('/api/contracts', {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contractId: contractToDelete.id,
+                passcode: pass,
+                deletedBy: 'مدير النظام',
+              }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.success) {
+              throw new Error(json.error || json.message || 'تعذر حذف العقد المكتمل');
+            }
+          }
+        }}
+        title="تأكيد حذف العقد المكتمل ونقله لسلة المهملات"
+        subtitle="هذا العقد مسدد بالكامل (100%). سيتم نقله إلى سلة المهملات دون المساس بأرصدة الصناديق أو المخزن."
+        itemName={
+          contractToDelete
+            ? `عقد #${getContractNumber(contractToDelete)} — ${contractToDelete.borrowerName}`
+            : undefined
+        }
+        itemDetails={
+          contractToDelete
+            ? `المستثمر: ${contractToDelete.investorName} | الإجمالي: ${formatIQD(contractToDelete.totalSalePriceIQD)} د.ع`
+            : undefined
+        }
+        actionType="TRASH"
+        confirmButtonText="تأكيد حذف العقد المكتمل"
+        adminPasscode={store.adminPasscode}
+      />
     </div>
   );
 };

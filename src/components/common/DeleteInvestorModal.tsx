@@ -66,8 +66,12 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
         canDelete: false,
         reasons: ['لم يتم تحديد المستثمر'],
         activeContractsCount: 0,
+        completedContractsCount: 0,
         totalContractsCount: 0,
         remainingContractsDebtIQD: 0,
+        activeDirectDebtsCount: 0,
+        completedDirectDebtsCount: 0,
+        relatedTransactionsCount: 0,
         walletBalanceIQD: 0,
         inventoryItemsCount: 0,
         totalInventoryUnits: 0,
@@ -88,10 +92,11 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
 
     const invContracts = contracts.filter((c) => c.investorId === investor.id);
     const activeContracts = invContracts.filter((c) => {
-      if (c.status === 'ACTIVE') return true;
-      if (Array.isArray(c.schedules) && c.schedules.some((s) => s.status !== 'PAID')) return true;
-      return false;
+      const hasSchedules = Array.isArray(c.schedules) && c.schedules.length > 0;
+      if (hasSchedules) return c.schedules.some((s) => s.status !== 'PAID');
+      return c.status !== 'COMPLETED';
     });
+    const completedContractsCount = invContracts.length - activeContracts.length;
 
     const remainingContractsDebtIQD = activeContracts.reduce((sum, c) => {
       const unpaid = Array.isArray(c.schedules)
@@ -100,22 +105,44 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
       return sum + unpaid;
     }, 0);
 
-    const w = wallets.find((wallet) => wallet.id === investor.walletId || wallet.ownerId === investor.id);
-    const walletBalanceIQD = w ? Number(w.balance || 0) : 0;
+    const invDirectDebts = Array.isArray(store?.directDebts)
+      ? store.directDebts.filter((d) => d.investorId === investor.id)
+      : [];
+    const activeDirectDebts = invDirectDebts.filter((d) => {
+      const hasSchedules = Array.isArray(d.schedules) && d.schedules.length > 0;
+      if (hasSchedules) return d.schedules.some((s) => s.status !== 'PAID');
+      return d.status !== 'COMPLETED';
+    });
+    const completedDirectDebtsCount = invDirectDebts.length - activeDirectDebts.length;
+
+    const invWallets = wallets.filter((wallet) => wallet.id === investor.walletId || wallet.ownerId === investor.id);
+    const invWalletIds = new Set(invWallets.map((w) => w.id));
+    const walletBalanceIQD = invWallets.reduce((sum, w) => sum + Number(w.balance || 0), 0);
 
     const invItems = inventory.filter((item) => item.investorId === investor.id && (item.quantity || 0) > 0);
     const totalInventoryUnits = invItems.reduce((sum, item) => sum + (item.quantity || 0), 0);
 
     const referred = investorsList.filter((other) => other.contract?.referrerId === investor.id);
 
+    const relatedTransactionsCount = Array.isArray(store?.transactions)
+      ? store.transactions.filter(
+          (tx) =>
+            tx.investorId === investor.id ||
+            invWalletIds.has(tx.fromWalletId) ||
+            invWalletIds.has(tx.toWalletId)
+        ).length
+      : 0;
+
     const reasons: string[] = [];
     if (activeContracts.length > 0 || remainingContractsDebtIQD > 0) {
       reasons.push(
         `يوجد ${activeContracts.length} عقود تقسيط نشطة جارية بذمة المستثمر بإجمالي متبقي غير مسدد قدره (${formatIQD(remainingContractsDebtIQD)} د.ع)`
       );
-    } else if (invContracts.length > 0) {
+    }
+
+    if (activeDirectDebts.length > 0) {
       reasons.push(
-        `توجد (${invContracts.length}) عقود وفواتير مؤرشفة مسجلة باسم المستثمر لا يمكن فصلها حفاظاً على سجل الفواتير`
+        `يوجد (${activeDirectDebts.length}) ديون مباشرة جارية ونشطة في دفتر الديون باسم المستثمر`
       );
     }
 
@@ -145,8 +172,12 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
       canDelete: reasons.length === 0,
       reasons,
       activeContractsCount: activeContracts.length,
+      completedContractsCount,
       totalContractsCount: invContracts.length,
       remainingContractsDebtIQD,
+      activeDirectDebtsCount: activeDirectDebts.length,
+      completedDirectDebtsCount,
+      relatedTransactionsCount,
       walletBalanceIQD,
       inventoryItemsCount: invItems.length,
       totalInventoryUnits,
@@ -297,7 +328,11 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
                 {audit.activeContractsCount} <span className="text-[10px] font-normal text-slate-400">نشط</span>
               </p>
               <p className="text-[10px] text-slate-500">
-                {audit.activeContractsCount === 0 ? 'لا توجد عقود جارية' : `متبقي: ${formatIQD(audit.remainingContractsDebtIQD)} د.ع`}
+                {audit.activeContractsCount === 0
+                  ? audit.completedContractsCount > 0
+                    ? `لا عقود جارية (${audit.completedContractsCount} مكتمل سيُحذف تلقائياً)`
+                    : 'لا توجد عقود جارية'
+                  : `متبقي: ${formatIQD(audit.remainingContractsDebtIQD)} د.ع`}
               </p>
             </div>
 
@@ -341,6 +376,26 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Auto-Cleanup Summary when Eligible and Completed Records Exist */}
+          {audit.canDelete &&
+            (audit.completedContractsCount > 0 ||
+              audit.completedDirectDebtsCount > 0 ||
+              audit.relatedTransactionsCount > 0) && (
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-right">
+                <span className="font-bold text-amber-300 flex items-center gap-1.5 text-xs">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>تصفية تلقائية مرافقة لحذف المستثمر:</span>
+                </span>
+                <p className="text-slate-300 text-[11.5px] leading-relaxed">
+                  عند التأكيد، سيقوم النظام تلقائياً بحذف السجلات المكتملة المرتبطة بهذا المستثمر ونقل نسخة كاملة منها إلى سلة المهملات:
+                  {audit.completedContractsCount > 0 && ` (${audit.completedContractsCount}) عقد تقسيط مكتمل`}
+                  {audit.completedDirectDebtsCount > 0 && ` • (${audit.completedDirectDebtsCount}) دين مباشر مكتمل`}
+                  {audit.relatedTransactionsCount > 0 && ` • (${audit.relatedTransactionsCount}) حركة مالية بالسجل`}
+                  .
+                </p>
+              </div>
+            )}
 
           {/* Detailed Reasons / Actionable Steps if Blocked */}
           {!audit.canDelete && (

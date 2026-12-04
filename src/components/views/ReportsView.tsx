@@ -45,6 +45,8 @@ import { getCapitalInvestors } from '@/utils/investorSelectors';
 import { getContractNumber } from '@/components/common/ContractDocumentHubModal';
 import { escapeReportHtml, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 import { usePermissions } from '@/context/PermissionContext';
+import { calculateInstallmentDueStatus } from '@/utils/installmentDates';
+import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
 
 interface ReportsViewProps {
   store: SimulationStore;
@@ -391,7 +393,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
   // Financial Metrics Calculations
   const metrics = useMemo(() => {
     const totalInvestorsCapital = capitalInvestors.reduce((sum, inv) => sum + inv.totalCapitalDeposited, 0);
-    const totalActiveInvestments = capitalInvestors.reduce((sum, inv) => sum + inv.activeInvestmentsAmount, 0);
+    const totalActiveInvestments = summarizeContractsRemainingDebts(store.contracts, {
+      companyWalletId: store.companyWallet?.id,
+      knownInvestorIds: store.investors.map((i) => i.id)
+    }).investorRemainingIQD;
     const totalAvailableLiquidity = store.wallets.reduce((sum, w) => sum + w.balance, 0);
     const totalInvestorProfits = capitalInvestors.reduce((sum, inv) => sum + inv.totalProfitsEarned, 0);
     const companyBalance = store.companyWallet.balance;
@@ -415,15 +420,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
     store.contracts.forEach(contract => {
       contract.schedules.forEach(sched => {
         totalSchedulesCount++;
-        if (sched.status === 'PAID' && isDateInFilter(sched.paidDate || sched.dueDate)) {
-          totalCollectedInstallmentsAmount += sched.amountIQD;
-          totalCollectedCompanyProfit += sched.companyProfitShareIQD || 0;
-          totalCollectedInvestorProfit += sched.investorProfitShareIQD || 0;
-          totalCollectedReferralCommission += sched.referrerProfitShareIQD || 0;
-        } else if (sched.status === 'OVERDUE') {
+        if (sched.status === 'PAID') {
+          if (isDateInFilter(sched.paidDate || sched.dueDate)) {
+            totalCollectedInstallmentsAmount += sched.amountIQD;
+            totalCollectedCompanyProfit += sched.companyProfitShareIQD || 0;
+            totalCollectedInvestorProfit += sched.investorProfitShareIQD || 0;
+            totalCollectedReferralCommission += sched.referrerProfitShareIQD || 0;
+          }
+          return;
+        }
+        const due = calculateInstallmentDueStatus(sched.dueDate, false);
+        if (sched.status === 'OVERDUE' || due.status === 'OVERDUE') {
           totalOverdueAmount += sched.amountIQD;
           overdueSchedulesCount++;
-        } else if (sched.status === 'PENDING') {
+        } else {
           totalPendingAmount += sched.amountIQD;
         }
       });
@@ -497,10 +507,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
         csvContent += `"${t.referenceNo}","${t.date}","${typeLabel}","${t.fromWalletName}","${t.toWalletName}","${t.amountIQD}","${t.investorName || '-'}","${t.borrowerName || '-'}","${t.description.replace(/"/g, '""')}"\n`;
       });
     } else if (activeTab === 'investors') {
-      csvContent += 'المستثمر,رقم الهاتف,رأس المال المودع,الاستثمارات القائمة,السيولة المتاحة,حصة الربح %,الأرباح المحصلة (د.ع),العائد الاستثماري ROI %\n';
+      csvContent += 'المستثمر,رقم الهاتف,رأس المال المودع,الذمم المتبقية للمستثمر (أصل + ربح),السيولة المتاحة,حصة الربح %,الأرباح المحصلة (د.ع),العائد الاستثماري ROI %\n';
       capitalInvestors.forEach(inv => {
+        const invRemaining = summarizeContractsRemainingDebts(store.contracts, { investorId: inv.id }).investorRemainingIQD;
         const roi = inv.totalCapitalDeposited > 0 ? ((inv.totalProfitsEarned / inv.totalCapitalDeposited) * 100).toFixed(1) : '0';
-        csvContent += `"${inv.name}","${inv.phone}","${inv.totalCapitalDeposited}","${inv.activeInvestmentsAmount}","${inv.availableLiquidity}","${inv.contract.investorSharePercent}%","${inv.totalProfitsEarned}","${roi}%"\n`;
+        csvContent += `"${inv.name}","${inv.phone}","${inv.totalCapitalDeposited}","${invRemaining}","${inv.availableLiquidity}","${inv.contract.investorSharePercent}%","${inv.totalProfitsEarned}","${roi}%"\n`;
       });
     } else if (activeTab === 'pnl') {
       csvContent += 'البند المالي,القيمة بالدينار العراقي (د.ع),الملاحظات والتفاصيل\n';
@@ -516,8 +527,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
       csvContent += 'رقم العقد,الزبون,المستثمر,المبلغ الممول,القسط الشهر,الأقساط المسددة,الأقساط المتأخرة,المبلغ المتأخر (د.ع),الحالة\n';
       store.contracts.forEach(c => {
         const paidCount = c.schedules.filter(s => s.status === 'PAID').length;
-        const overdueCount = c.schedules.filter(s => s.status === 'OVERDUE').length;
-        const overdueAmount = c.schedules.filter(s => s.status === 'OVERDUE').reduce((s, item) => s + item.amountIQD, 0);
+        const overdueSchedules = c.schedules.filter(
+          s => s.status !== 'PAID' && (s.status === 'OVERDUE' || calculateInstallmentDueStatus(s.dueDate, false).status === 'OVERDUE')
+        );
+        const overdueCount = overdueSchedules.length;
+        const overdueAmount = overdueSchedules.reduce((s, item) => s + item.amountIQD, 0);
         csvContent += `"${getContractNumber(c)}","${c.borrowerName}","${c.investorName}","${c.financedAmountIQD}","${c.monthlyInstallmentIQD}","${paidCount} / ${c.monthsCount}","${overdueCount}","${overdueAmount}","${c.status}"\n`;
       });
     }
@@ -575,7 +589,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
           </thead>
           <tbody>
             <tr><td class="stat-title">إجمالي رأس مال المستثمرين:</td><td class="number">${formatNumber(metrics.totalInvestorsCapital)} د.ع</td></tr>
-            <tr><td class="stat-title">إجمالي البضائع والقروض المستثمرة:</td><td class="number">${formatNumber(metrics.totalActiveInvestments)} د.ع</td></tr>
+            <tr><td class="stat-title">إجمالي البضائع وعقود التقسيط المستثمرة:</td><td class="number">${formatNumber(metrics.totalActiveInvestments)} د.ع</td></tr>
             <tr><td class="stat-title">إجمالي السيولة النقدية المتوفرة:</td><td class="number">${formatNumber(metrics.totalAvailableLiquidity)} د.ع</td></tr>
             <tr><td class="stat-title">إجمالي الأرباح والإيرادات الإجمالية:</td><td class="number">${formatNumber(metrics.totalGrossRevenue)} د.ع</td></tr>
             <tr><td class="stat-title">إجمالي عمولات الإحالة والاستقطاب للمحيلين:</td><td class="number">${formatNumber(metrics.totalCollectedReferralCommission)} د.ع</td></tr>
@@ -1491,7 +1505,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
                   <th className="p-4">اسم المستثمر والمحفظة</th>
                   <th className="p-4">العقد والنسبة</th>
                   <th className="p-4">رأس المال المودع</th>
-                  <th className="p-4">الاستثمارات القائمة</th>
+                  <th className="p-4">ذمم قيد السداد (للمستثمر)</th>
                   <th className="p-4">السيولة المتاحة</th>
                   <th className="p-4">الأرباح المحصلة</th>
                   <th className="p-4">العائد على الاستثمار ROI</th>
@@ -1500,6 +1514,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
               </thead>
               <tbody className="divide-y divide-slate-800/80 text-slate-200">
                 {capitalInvestors.map((inv) => {
+                  const invDebt = summarizeContractsRemainingDebts(store.contracts, { investorId: inv.id });
                   const roi = inv.totalCapitalDeposited > 0
                     ? ((inv.totalProfitsEarned / inv.totalCapitalDeposited) * 100).toFixed(1)
                     : '0';
@@ -1536,7 +1551,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
                       </td>
 
                       <td className="p-4 font-bold text-amber-400">
-                        {formatNumber(inv.activeInvestmentsAmount)} د.ع
+                        <div>{formatNumber(invDebt.investorRemainingIQD)} د.ع</div>
+                        {invDebt.investorRemainingIQD > 0 && (
+                          <div className="text-[10px] text-slate-400 font-normal mt-0.5">
+                            أصل: {formatNumber(invDebt.investorPrincipalIQD)} + ربح: {formatNumber(invDebt.investorProfitIQD)}
+                          </div>
+                        )}
                       </td>
 
                       <td className="p-4 font-bold text-emerald-400">
@@ -1640,8 +1660,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ store, hasPermission: 
                 <tbody className="divide-y divide-slate-800/80 text-slate-200">
                   {store.contracts.map((c) => {
                     const paidCount = c.schedules.filter(s => s.status === 'PAID').length;
-                    const overdueCount = c.schedules.filter(s => s.status === 'OVERDUE').length;
-                    const overdueAmount = c.schedules.filter(s => s.status === 'OVERDUE').reduce((s, item) => s + item.amountIQD, 0);
+                    const overdueSchedules = c.schedules.filter(
+                      s => s.status !== 'PAID' && (s.status === 'OVERDUE' || calculateInstallmentDueStatus(s.dueDate, false).status === 'OVERDUE')
+                    );
+                    const overdueCount = overdueSchedules.length;
+                    const overdueAmount = overdueSchedules.reduce((s, item) => s + item.amountIQD, 0);
                     const progressPercent = Math.round((paidCount / c.monthsCount) * 100);
 
                     return (

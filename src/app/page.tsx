@@ -1044,7 +1044,13 @@ export default function Home() {
       const json = await res.json();
       if (json.success) {
         await fetchLiveData();
-        return { success: true, message: json.message, investor: json.data?.investor };
+        return {
+          success: true,
+          message: json.message,
+          investor: json.data?.investor,
+          wallet: json.data?.wallet,
+          transaction: json.data?.transaction
+        };
       } else {
         return { success: false, message: json.error || 'تعذر إضافة المستثمر في قاعدة البيانات الحية' };
       }
@@ -1207,6 +1213,10 @@ export default function Home() {
     ) as SimulationStore;
     newStore.investors = [...store.investors];
     newStore.wallets = store.wallets.map((w) => ({ ...w }));
+    newStore.contracts = [...store.contracts];
+    newStore.directDebts = [...store.directDebts];
+    newStore.transactions = [...store.transactions];
+    newStore.inventory = [...store.inventory];
     newStore.trashItems = [...store.trashItems];
 
     const localRes = newStore.deleteInvestor(investorId, passcode, currentEmployee?.name || 'مدير النظام');
@@ -1239,6 +1249,55 @@ export default function Home() {
       }
     } catch (err: unknown) {
       console.warn('Investor delete API fallback:', err);
+      setStore(newStore);
+      return localRes;
+    }
+  };
+
+  const handleDeleteCompletedContract = async (
+    contractId: string,
+    passcode: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const newStore = Object.assign(
+      Object.create(SimulationStore.prototype),
+      store
+    ) as SimulationStore;
+    newStore.contracts = [...store.contracts];
+    newStore.trashItems = [...store.trashItems];
+
+    const localRes = newStore.deleteCompletedContract(
+      contractId,
+      passcode,
+      currentEmployee?.name || 'مدير النظام'
+    );
+    if (!localRes.success) {
+      return localRes;
+    }
+
+    try {
+      const res = await fetch('/api/contracts', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contractId,
+          passcode,
+          deletedBy: currentEmployee?.name || 'مدير النظام',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setStore(newStore);
+        await fetchLiveData();
+        return { success: true, message: json.message || localRes.message };
+      } else {
+        await fetchLiveData();
+        return {
+          success: false,
+          message: json.error || json.message || 'تعذر حذف العقد المكتمل في قاعدة البيانات',
+        };
+      }
+    } catch (err: unknown) {
+      console.warn('Completed contract delete API fallback:', err);
       setStore(newStore);
       return localRes;
     }
@@ -1311,6 +1370,29 @@ export default function Home() {
     } catch (err: any) {
       console.warn('API call fallback to state:', err);
       return localResult;
+    }
+  };
+
+  const handleUpdateDeposit = async (data: {
+    transactionId: string;
+    newAmountIQD: number;
+    passcode: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await fetch('/api/deposits', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+      if (json.success) {
+        await fetchLiveData();
+        return { success: true, message: json.message || 'تم تعديل مبلغ الإيداع بنجاح' };
+      }
+      return { success: false, message: json.error || 'تعذر تعديل مبلغ الإيداع' };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'تعذر الاتصال بالخادم لتعديل مبلغ الإيداع';
+      return { success: false, message };
     }
   };
 
@@ -2225,6 +2307,7 @@ export default function Home() {
                   hasPermission={hasPermission}
                   onAddInvestor={handleAddInvestor}
                   onUpdateInvestor={handleUpdateInvestor}
+                  onUpdateDeposit={handleUpdateDeposit}
                   onWithdrawInvestor={handleWithdrawInvestor}
                   onDeleteInvestor={handleDeleteInvestor}
                 />
@@ -2277,6 +2360,7 @@ export default function Home() {
                   hasPermission={hasPermission}
                   onWithdrawCompany={handleWithdrawCompanyFunds}
                   onDepositCapital={handleDepositCapital}
+                  onUpdateDeposit={handleUpdateDeposit}
                   setActiveTab={setActiveTab}
                 />
               )}
@@ -2285,7 +2369,9 @@ export default function Home() {
                 <FundsView
                   store={store}
                   onDepositCapital={handleDepositCapital}
+                  onUpdateDeposit={handleUpdateDeposit}
                   onWithdrawCompany={handleWithdrawCompanyFunds}
+                  setActiveTab={setActiveTab}
                 />
               )}
 
@@ -2305,6 +2391,7 @@ export default function Home() {
                   hasPermission={hasPermission}
                   onCreateContract={handleCreateContract}
                   onPaySchedule={handlePaySchedule}
+                  onDeleteCompletedContract={handleDeleteCompletedContract}
                 />
               )}
 

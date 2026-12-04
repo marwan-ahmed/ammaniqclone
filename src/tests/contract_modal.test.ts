@@ -408,9 +408,64 @@ test('Installment Contract Creation - Investor filtering, profit margins, and mo
     assert.ok(src.includes('أي مصروفات ورسوم وأتعاب المحامي في حال اقام الطرف الاول دعوة قضائية'), 'Clause 9 must exist');
     assert.ok(src.includes('يحرر عقد البيع هذا من ثلاث نسخ بيد كل طرف نسخة للعمل بها وقت اللزوم'), 'Clause 10 must exist');
 
-    // 3. Placeholders for license number and phone numbers
+    // 3. License number placeholder and official office phone numbers in contract footer
     assert.ok(src.includes('رقم الاجازة'), 'Must include license number placeholder');
-    assert.ok(src.includes('صلاح الدين - سامراء – الضباط / موبايل'), 'Must include office footer with mobile placeholders');
+    assert.ok(src.includes('صلاح الدين - سامراء – الضباط / موبايل'), 'Must include office footer');
+    assert.ok(src.includes('07707955669') && src.includes('07802424099'), 'Must include both official office mobile numbers in contract footer');
+  });
+
+  await t.test('Printable vouchers omit "نسخة الزبون", "نسخة الإدارة", and "نسخة المستثمر" copy labels', () => {
+    const filesToCheck = [
+      'src/components/common/ContractDocumentHubModal.tsx',
+      'src/components/views/InvoicesView.tsx',
+      'src/components/common/InvestorWithdrawalReceiptModal.tsx',
+      'src/components/common/DepositReceiptModal.tsx'
+    ];
+    const forbiddenLabels = [
+      'نسخة الزبون',
+      'نسخة الإدارة',
+      'نسخة الادارة',
+      'نسخة المستثمر',
+      'نسخة للعميل',
+      'نسخة للإدارة'
+    ];
+
+    for (const relPath of filesToCheck) {
+      const content = fs.readFileSync(path.join(process.cwd(), relPath), 'utf8');
+      for (const label of forbiddenLabels) {
+        assert.equal(content.includes(label), false, `${relPath} must not contain "${label}"`);
+      }
+    }
+  });
+
+  await t.test('Standalone A4 Sales Invoice in InvoicesView matches unified receipt design and removes barcode/footer clutter', () => {
+    const invoicesSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/views/InvoicesView.tsx'),
+      'utf8'
+    );
+
+    const modalMatch = invoicesSrc.match(/selectedContractForInvoice && \(\(\) => \{[\s\S]*?MODAL: Official Printable Landscape A4 Schedule Modal/);
+    assert.ok(modalMatch, 'Standalone A4 invoice modal block should exist in InvoicesView.tsx');
+    const modalSrc = modalMatch[0];
+
+    // Removed legacy barcode, disclaimer, fake timestamps, and old logo box
+    assert.equal(modalSrc.includes('|||| ||||| || ||| ||||'), false, 'Must remove fake barcode lines');
+    assert.equal(modalSrc.includes('الخطأ والسهو مرجوع للطرفين'), false, 'Must remove disclaimer text');
+    assert.equal(modalSrc.includes('منظم الوصل :'), false, 'Must remove old creator line');
+    assert.equal(modalSrc.includes('المندوب :'), false, 'Must remove old representative line');
+    assert.equal(modalSrc.includes('صفحة 1 من 1'), false, 'Must remove page 1 of 1 footer');
+    assert.equal(modalSrc.includes('6:01 PM'), false, 'Must remove hardcoded timestamp 6:01 PM');
+    assert.equal(modalSrc.includes('w-14 h-14 bg-black'), false, 'Must remove old black initial logo box');
+
+    // Unified header, financials, tafqeet, signatures, and isolated iframe print
+    assert.ok(modalSrc.includes('invoice-header'), 'Must use unified 3-column invoice header');
+    assert.ok(modalSrc.includes('فاتورة بيع بالتقسيط'), 'Must display document title badge');
+    assert.ok(modalSrc.includes('الكفيل الضامن :'), 'Must display guarantor info');
+    assert.ok(modalSrc.includes('الدفعة النقدية المقدمة:'), 'Must display real down payment');
+    assert.ok(modalSrc.includes('القسط الشهري:'), 'Must display monthly installment');
+    assert.ok(modalSrc.includes('formatPromissoryTafqeet(c.totalSalePriceIQD)'), 'Must display unified Arabic tafqeet');
+    assert.ok(modalSrc.includes('توقيع المشتري') && modalSrc.includes('>الادارة<'), 'Must include buyer and admin signatures');
+    assert.ok(modalSrc.includes('print-standalone-invoice-iframe'), 'Must print via isolated A4 iframe');
   });
 });
 

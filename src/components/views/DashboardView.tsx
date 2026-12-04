@@ -22,6 +22,7 @@ import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { calculateInstallmentDueStatus, isBorrowerSettled } from '@/utils/installmentDates';
 import { getCapitalInvestors, getCapitalWallets } from '@/utils/investorSelectors';
+import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
 
 interface DashboardViewProps {
   store: SimulationStore;
@@ -57,6 +58,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ store, onPaySchedu
   const totalDebts = useMemo(
     () => activeBorrowers.reduce((acc, b) => acc + Math.max(0, b.remainingDebtIQD || 0), 0),
     [activeBorrowers]
+  );
+  const portfolioRemainingSplit = useMemo(
+    () =>
+      summarizeContractsRemainingDebts(store.contracts, {
+        companyWalletId: store.companyWallet?.id,
+        knownInvestorIds: store.investors.map((i) => i.id)
+      }),
+    [store.contracts, store.companyWallet?.id, store.investors]
   );
   const totalInvestorProfits = capitalInvestors.reduce((acc, inv) => acc + inv.totalProfitsEarned, 0);
 
@@ -277,6 +286,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ store, onPaySchedu
               <div className="flex justify-between items-center text-slate-300">
                 <span>إجمالي الديون القائمة:</span>
                 <PrivacyMaskedAmount id="dash-total-debts" value={totalDebts} label="إجمالي الديون القائمة" size="xs" />
+              </div>
+              <div className="flex justify-between items-center text-[10.5px] text-slate-400 pt-1 border-t border-slate-800/70">
+                <span>
+                  للمستثمرين:{' '}
+                  <PrivacyMaskedAmount id="dash-debts-investors" value={portfolioRemainingSplit.investorRemainingIQD} label="حصة المستثمرين القائمة" size="xs" />
+                </span>
+                <span>
+                  للشركة:{' '}
+                  <PrivacyMaskedAmount id="dash-debts-company" value={portfolioRemainingSplit.companyRemainingIQD} label="حصة الشركة القائمة" size="xs" />
+                </span>
               </div>
             </div>
           </div>

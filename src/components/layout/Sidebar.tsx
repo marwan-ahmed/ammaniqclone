@@ -227,6 +227,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={item.id}
               onClick={() => {
                 if (!isEditingOrder) {
+                  if (!isAllowed) {
+                    alert('عذراً، هذا القسم غير مصرح لحسابك بالدخول إليه وفق الصلاحيات المحددة من إدارة النظام.');
+                    return;
+                  }
                   setActiveTab(item.id as ActiveTab);
                 }
               }}
@@ -235,6 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onKeyDown={(e) => {
                 if (!isEditingOrder && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
+                  if (!isAllowed) return;
                   setActiveTab(item.id as ActiveTab);
                 }
               }}

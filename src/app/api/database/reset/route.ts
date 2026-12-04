@@ -23,7 +23,7 @@ import { eq, or } from 'drizzle-orm';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function POST(req: Request = new Request('http://localhost/api/database/reset', { method: 'POST' })) {
+export async function POST(req: Request) {
   try {
     const body = req ? await req.json().catch(() => ({})) : {};
     const { passcode, resetPasscode, adminPasscode, requestedBy = 'مدير النظام' } = body;

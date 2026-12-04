@@ -11,6 +11,8 @@ import {
   inventoryItems,
   expenses,
   revenues,
+  directDebts,
+  directDebtSchedules,
   trashItems,
   systemSettings,
 } from '@/db/schema';
@@ -112,6 +114,7 @@ export async function POST(req: Request) {
         .returning();
 
       // 4. Record Initial Capital Deposit in Ledger Transactions if capital > 0
+      let initialDepositTransaction: typeof ledgerTransactions.$inferSelect | null = null;
       if (Number(capitalAmount) > 0) {
         let initRefNo = '1';
         try {
@@ -135,22 +138,27 @@ export async function POST(req: Request) {
           initRefNo = '1';
         }
 
-        await tx.insert(ledgerTransactions).values({
-          referenceNo: initRefNo,
-          date: invDateObj,
-          type: 'DEPOSIT',
-          fromWalletId: newWallet.id,
-          toWalletId: newWallet.id,
-          investorId: newInvestor.id,
-          amountIQD: Number(capitalAmount).toFixed(2),
-          description: `إيداع رأس مال تأسيسي للمستثمر ${newInvestor.name}`,
-        });
+        const [txRecord] = await tx
+          .insert(ledgerTransactions)
+          .values({
+            referenceNo: initRefNo,
+            date: invDateObj,
+            type: 'DEPOSIT',
+            fromWalletId: newWallet.id,
+            toWalletId: newWallet.id,
+            investorId: newInvestor.id,
+            amountIQD: Number(capitalAmount).toFixed(2),
+            description: `إيداع رأس مال تأسيسي للمستثمر ${newInvestor.name}`,
+          })
+          .returning();
+        initialDepositTransaction = txRecord;
       }
 
       return {
         investor: newInvestor,
         wallet: newWallet,
         contract: newContract,
+        transaction: initialDepositTransaction,
       };
     });
 
@@ -356,9 +364,9 @@ export async function DELETE(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { investorId, passcode, deletedBy = 'مدير النظام' } = body;
 
-    if (!investorId) {
+    if (!investorId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(investorId))) {
       return NextResponse.json(
-        { success: false, error: 'معرف المستثمر مطلوب لإتمام الحذف' },
+        { success: false, error: 'معرف المستثمر مطلوب وصالح لإتمام الحذف' },
         { status: 400 }
       );
     }
@@ -404,17 +412,74 @@ export async function DELETE(req: Request) {
     // 3. Strict Liabilities & Relational Integrity Audit
     const reasons: string[] = [];
 
-    // Check contracts (active & archived FK-bound contracts/invoices)
+    // Check contracts: ONLY active/unpaid contracts block deletion; completed contracts are auto-deleted with investor
     const invContracts = await db
       .select()
       .from(installmentContracts)
       .where(eq(installmentContracts.investorId, investorId));
 
-    const activeContracts = invContracts.filter((c) => c.status === 'ACTIVE');
+    const invContractIds = invContracts.map((c) => c.id);
+    const invSchedules =
+      invContractIds.length > 0
+        ? await db
+            .select()
+            .from(installmentSchedules)
+            .where(inArray(installmentSchedules.contractId, invContractIds))
+        : [];
+
+    const schedulesByContract = new Map<string, typeof invSchedules>();
+    for (const s of invSchedules) {
+      const list = schedulesByContract.get(s.contractId) || [];
+      list.push(s);
+      schedulesByContract.set(s.contractId, list);
+    }
+
+    const activeContracts = invContracts.filter((c) => {
+      const scheds = schedulesByContract.get(c.id) || [];
+      if (scheds.length > 0) {
+        return scheds.some((s) => s.status !== 'PAID');
+      }
+      return c.status !== 'COMPLETED';
+    });
+    const completedContractsCount = invContracts.length - activeContracts.length;
+
     if (activeContracts.length > 0) {
       reasons.push(`يوجد ${activeContracts.length} عقود تقسيط جارية ممولة من محفظة المستثمر`);
-    } else if (invContracts.length > 0) {
-      reasons.push(`توجد (${invContracts.length}) عقود وفواتير مؤرشفة مسجلة باسم المستثمر لا يمكن فصلها حفاظاً على سجل الفواتير`);
+    }
+
+    // Check direct debts: ONLY active/unpaid direct debts block deletion; completed debts are auto-deleted
+    const invDirectDebts = await db
+      .select()
+      .from(directDebts)
+      .where(eq(directDebts.investorId, investorId));
+
+    const invDirectDebtIds = invDirectDebts.map((d) => d.id);
+    const invDirectDebtSchedules =
+      invDirectDebtIds.length > 0
+        ? await db
+            .select()
+            .from(directDebtSchedules)
+            .where(inArray(directDebtSchedules.directDebtId, invDirectDebtIds))
+        : [];
+
+    const ddSchedulesByDebt = new Map<string, typeof invDirectDebtSchedules>();
+    for (const s of invDirectDebtSchedules) {
+      const list = ddSchedulesByDebt.get(s.directDebtId) || [];
+      list.push(s);
+      ddSchedulesByDebt.set(s.directDebtId, list);
+    }
+
+    const activeDirectDebts = invDirectDebts.filter((d) => {
+      const scheds = ddSchedulesByDebt.get(d.id) || [];
+      if (scheds.length > 0) {
+        return scheds.some((s) => s.status !== 'PAID');
+      }
+      return d.status !== 'COMPLETED';
+    });
+    const completedDirectDebtsCount = invDirectDebts.length - activeDirectDebts.length;
+
+    if (activeDirectDebts.length > 0) {
+      reasons.push(`يوجد (${activeDirectDebts.length}) ديون مباشرة جارية ونشطة في دفتر الديون باسم المستثمر`);
     }
 
     // Check wallet balance & wallet-linked expenses/revenues
@@ -479,7 +544,10 @@ export async function DELETE(req: Request) {
           reasons,
           liabilities: {
             activeContractsCount: activeContracts.length,
+            completedContractsCount,
             totalContractsCount: invContracts.length,
+            activeDirectDebtsCount: activeDirectDebts.length,
+            completedDirectDebtsCount,
             walletBalanceIQD: Math.round(walletBalance),
             inventoryUnits: activeUnits,
             referredInvestorsCount: referredLinks.length,
@@ -489,21 +557,78 @@ export async function DELETE(req: Request) {
       );
     }
 
-    // 4. Atomic deletion & soft-delete to trash
+    // 4. Atomic cascading deletion of completed records + ledger transactions & soft-delete snapshot to trash
     const trashId = `trash-investor-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const txCondition =
+      walletIds.length > 0
+        ? or(
+            eq(ledgerTransactions.investorId, investorId),
+            inArray(ledgerTransactions.fromWalletId, walletIds),
+            inArray(ledgerTransactions.toWalletId, walletIds)
+          )
+        : eq(ledgerTransactions.investorId, investorId);
+
+    let deletedTransactionsCount = 0;
     await db.transaction(async (tx) => {
-      // Store in trash
+      const relatedTxs = await tx
+        .select()
+        .from(ledgerTransactions)
+        .where(txCondition);
+      deletedTransactionsCount = relatedTxs.length;
+
+      const summaryParts = [`حساب مستثمر (${inv.phone || '—'}) - براءة ذمة تامة`];
+      if (completedContractsCount > 0) {
+        summaryParts.push(`${completedContractsCount} عقد مكتمل`);
+      }
+      if (completedDirectDebtsCount > 0) {
+        summaryParts.push(`${completedDirectDebtsCount} دين مباشر مكتمل`);
+      }
+      if (deletedTransactionsCount > 0) {
+        summaryParts.push(`${deletedTransactionsCount} حركة مالية`);
+      }
+
+      // Store full snapshot in trash
       await tx.insert(trashItems).values({
         id: trashId,
         entityType: 'INVESTOR',
         entityId: inv.id,
         title: inv.name,
-        subtitle: `حساب مستثمر (${inv.phone || '—'}) - براءة ذمة تامة`,
+        subtitle: summaryParts.join(' • '),
         category: 'المستثمرون والمحافظ',
         amountIQD: null,
-        originalData: JSON.stringify({ investor: inv, wallets: invWallets }),
+        originalData: JSON.stringify({
+          investor: inv,
+          wallets: invWallets,
+          contracts: invContracts,
+          schedules: invSchedules,
+          directDebts: invDirectDebts,
+          directDebtSchedules: invDirectDebtSchedules,
+          transactions: relatedTxs,
+        }),
         deletedBy: String(deletedBy || 'مدير النظام'),
       });
+
+      // Delete completed installment schedules & contracts
+      if (invContractIds.length > 0) {
+        await tx
+          .delete(installmentSchedules)
+          .where(inArray(installmentSchedules.contractId, invContractIds));
+        await tx
+          .delete(installmentContracts)
+          .where(eq(installmentContracts.investorId, investorId));
+      }
+
+      // Delete completed direct debts (schedules cascade automatically via FK)
+      if (invDirectDebtIds.length > 0) {
+        await tx
+          .delete(directDebts)
+          .where(eq(directDebts.investorId, investorId));
+      }
+
+      // Delete all ledger transactions linked to this investor / their wallets
+      if (relatedTxs.length > 0) {
+        await tx.delete(ledgerTransactions).where(txCondition);
+      }
 
       // Clean up any 0-quantity unreferenced inventory rows belonging to this investor before deleting investor
       if (invItems.length > 0) {
@@ -524,9 +649,14 @@ export async function DELETE(req: Request) {
       await tx.delete(investors).where(eq(investors.id, investorId));
     });
 
+    const cleanedDetails =
+      completedContractsCount > 0 || deletedTransactionsCount > 0
+        ? ` وتصفية (${completedContractsCount} عقد مكتمل و ${deletedTransactionsCount} حركة مالية)`
+        : '';
+
     return NextResponse.json({
       success: true,
-      message: `تم التحقق من براءة الذمة وحذف المستثمر "${inv.name}" ونقله لسلة المهملات بنجاح`,
+      message: `تم التحقق من براءة الذمة وحذف المستثمر "${inv.name}"${cleanedDetails} ونقله لسلة المهملات بنجاح`,
     });
   } catch (error: any) {
     console.error('Error deleting investor in Neon DB:', error);

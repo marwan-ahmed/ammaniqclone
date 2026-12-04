@@ -1472,7 +1472,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           تنبيه: هذه المادة مرتبطة بعقد تقسيط!
                         </strong>
                         <div className="text-xs text-amber-200">
-                          الزبون المرتبط بقرضه:{' '}
+                          الزبون المرتبط بالعقد:{' '}
                           <span className="font-bold text-white bg-amber-500/20 px-2 py-0.5 rounded-lg border border-amber-500/30 inline-block mr-1">
                             {borrowerNames.length > 0 ? borrowerNames.join('، ') : 'غير محدد'}
                           </span>

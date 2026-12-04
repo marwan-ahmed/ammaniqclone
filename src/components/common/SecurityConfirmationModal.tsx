@@ -6,7 +6,7 @@ import { Lock, ShieldAlert, Key, Eye, EyeOff, X, AlertTriangle, Trash2, CheckCir
 interface SecurityConfirmationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => Promise<void> | void;
+  onConfirm: (passcode?: string) => Promise<void> | void;
   title: string;
   subtitle?: string;
   itemName?: string;
@@ -74,7 +74,7 @@ export const SecurityConfirmationModal: React.FC<SecurityConfirmationModalProps>
 
     setIsSubmitting(true);
     try {
-      await onConfirm();
+      await onConfirm(cleanInput);
       setPassword('');
       onClose();
     } catch (err: any) {

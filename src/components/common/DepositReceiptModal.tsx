@@ -672,7 +672,7 @@ export const DepositReceiptModal: React.FC<DepositReceiptModalProps> = ({
             <button
               onClick={() => handlePrint(2)}
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all flex items-center gap-1.5 border border-slate-700"
-              title="طباعة نسختين على ورقة A4 واحدة (نسخة للعميل + نسخة للإدارة)"
+              title="طباعة نسختين على ورقة A4 واحدة"
             >
               <Layers className="w-3.5 h-3.5 text-blue-400" />
               <span>طباعة نسختين (A4)</span>

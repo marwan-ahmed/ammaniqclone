@@ -40,7 +40,19 @@ import {
   InvestorWithdrawalReceiptModal,
   InvestorWithdrawalReceiptData
 } from '@/components/common/InvestorWithdrawalReceiptModal';
-import { getNextInvestorWithdrawalReceiptNumber } from '@/utils/receiptNumbering';
+import {
+  DepositReceiptModal,
+  DepositReceiptData
+} from '@/components/common/DepositReceiptModal';
+import {
+  EditDepositModal,
+  EditDepositTarget
+} from '@/components/common/EditDepositModal';
+import {
+  getNextInvestorWithdrawalReceiptNumber,
+  getNextDepositReceiptNumber,
+  resolveTransactionVoucherNo
+} from '@/utils/receiptNumbering';
 import { formatNumber, toEnglishDigits, formatIQD, formatTime } from '@/utils/formatters';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
 import { PrivacyMaskedAmount } from '@/components/common/PrivacyMaskedAmount';
@@ -50,8 +62,79 @@ import { usePrivacy } from '@/context/PrivacyContext';
 import { getCapitalInvestors, getEligibleReferrers, isReferralBroker } from '@/utils/investorSelectors';
 import { getContractNumber } from '@/components/common/ContractDocumentHubModal';
 import { usePermissions } from '@/context/PermissionContext';
+import { isContractCompleted } from '@/utils/installmentDates';
+import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
+import { InvestorPortfolioHeader } from '@/components/common/InvestorPortfolioHeader';
+import { InvestorPortfolioTabs } from '@/components/common/InvestorPortfolioTabs';
+import { isInventoryItemInStock, PortfolioSubTab } from '@/utils/investorPortfolioDetails';
 
 export { formatIQD };
+
+export interface InitialInvestorDepositReceiptInput {
+  investor: Pick<Investor, 'id' | 'name'> & { walletId?: string };
+  wallet?: { id?: string; ownerName?: string } | null;
+  transaction?: { referenceNo?: string; date?: string | Date; description?: string } | null;
+  capitalAmount: number;
+  isReferralPartner?: boolean;
+  date?: string;
+  notes?: string;
+  fallbackReferenceNo: string;
+  time?: string;
+}
+
+export function buildInitialInvestorDepositReceipt(
+  input: InitialInvestorDepositReceiptInput
+): DepositReceiptData | null {
+  const amountIQD = Number(input.capitalAmount) || 0;
+  if (input.isReferralPartner || amountIQD <= 0) {
+    return null;
+  }
+
+  const investorName = (input.investor.name || '').trim();
+  const walletId = input.wallet?.id || input.investor.walletId || `wallet-${input.investor.id}`;
+  const walletName = input.wallet?.ownerName || `صندوق المستثمر ${investorName}`;
+
+  const rawDate = input.transaction?.date ?? input.date;
+  const dateStr =
+    rawDate instanceof Date
+      ? rawDate.toISOString().split('T')[0]
+      : typeof rawDate === 'string' && rawDate.trim()
+      ? rawDate.trim().split('T')[0]
+      : new Date().toISOString().split('T')[0];
+
+  const referenceNo =
+    (input.transaction?.referenceNo && String(input.transaction.referenceNo).trim()) ||
+    input.fallbackReferenceNo;
+
+  const trimmedNotes = input.notes?.trim();
+  const notes =
+    trimmedNotes ||
+    input.transaction?.description?.trim() ||
+    `إيداع رأس مال تأسيسي للمستثمر ${investorName}`;
+
+  return {
+    referenceNo,
+    date: dateStr,
+    time:
+      input.time ||
+      formatTime(new Date(), {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      }),
+    walletId,
+    walletName,
+    ownerType: 'INVESTOR',
+    investorName,
+    depositorName: investorName,
+    amountIQD,
+    previousBalance: 0,
+    newBalance: amountIQD,
+    notes,
+    paymentMethod: 'نقداً',
+    recordedBy: 'قسم الحسابات والمالية'
+  };
+}
 
 interface InvestorsViewProps {
   store: SimulationStore;
@@ -83,6 +166,11 @@ interface InvestorsViewProps {
     referrerSharePercent?: number;
     notes?: string;
   }) => any;
+  onUpdateDeposit?: (data: {
+    transactionId: string;
+    newAmountIQD: number;
+    passcode: string;
+  }) => Promise<{ success: boolean; message: string }>;
   onWithdrawInvestor?: (data: {
     investorId: string;
     amountIQD: number;
@@ -101,6 +189,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   store,
   onAddInvestor,
   onUpdateInvestor,
+  onUpdateDeposit,
   onWithdrawInvestor,
   onDeleteInvestor,
   hasPermission: propHasPermission
@@ -115,6 +204,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
     () => getCapitalInvestors(store.investors)[0]?.id || null
   );
   const [viewMode, setViewMode] = useState<ViewMode>('table');
+  const [portfolioSubTab, setPortfolioSubTab] = useState<PortfolioSubTab>('CONTRACTS');
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
@@ -151,15 +241,18 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   const [isSubmittingWithdraw, setIsSubmittingWithdraw] = useState(false);
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
 
-  // Cash Withdrawal & Edit Modal State
+  // Cash Withdrawal, Initial Deposit Receipt & Edit Modal State
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [isWithdrawReceiptModalOpen, setIsWithdrawReceiptModalOpen] = useState(false);
   const [selectedWithdrawReceipt, setSelectedWithdrawReceipt] = useState<InvestorWithdrawalReceiptData | null>(null);
+  const [isDepositReceiptModalOpen, setIsDepositReceiptModalOpen] = useState(false);
+  const [selectedDepositReceipt, setSelectedDepositReceipt] = useState<DepositReceiptData | null>(null);
   const [isStatementModalOpen, setIsStatementModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [investorToDelete, setInvestorToDelete] = useState<Investor | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingInvestorId, setEditingInvestorId] = useState<string | null>(null);
+  const [editingDepositTarget, setEditingDepositTarget] = useState<EditDepositTarget | null>(null);
   const [editFormData, setEditFormData] = useState({
     name: '',
     phone: '',
@@ -175,7 +268,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   // Close modals on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !editingDepositTarget) {
         setIsAddModalOpen(false);
         setIsWithdrawModalOpen(false);
         setIsEditModalOpen(false);
@@ -185,7 +278,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       window.addEventListener('keydown', handleKeyDown);
       return () => window.removeEventListener('keydown', handleKeyDown);
     }
-  }, [isAddModalOpen, isWithdrawModalOpen, isEditModalOpen]);
+  }, [isAddModalOpen, isWithdrawModalOpen, isEditModalOpen, editingDepositTarget]);
   const [withdrawFormData, setWithdrawFormData] = useState<{
     amountIQD: number;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
@@ -202,6 +295,28 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
 
   const selectedInvestor = capitalInvestors.find((i) => i.id === selectedInvestorId) || capitalInvestors[0];
   const investorWallet = store.wallets.find((w) => w.id === selectedInvestor?.walletId || w.ownerId === selectedInvestor?.id);
+  const editingInvestor = useMemo(
+    () => (editingInvestorId ? store.investors.find((i) => i.id === editingInvestorId) || null : null),
+    [editingInvestorId, store.investors]
+  );
+  const editingInvestorWallet = useMemo(
+    () =>
+      editingInvestor
+        ? store.wallets.find((w) => w.id === editingInvestor.walletId || w.ownerId === editingInvestor.id) || null
+        : null,
+    [editingInvestor, store.wallets]
+  );
+  const editingInvestorDeposits = useMemo(() => {
+    if (!editingInvestor) return [];
+    return (store.transactions || [])
+      .filter(
+        (tx) =>
+          tx.type === 'DEPOSIT' &&
+          (tx.investorId === editingInvestor.id ||
+            (editingInvestorWallet && tx.toWalletId === editingInvestorWallet.id))
+      )
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  }, [editingInvestor, editingInvestorWallet, store.transactions]);
   const investorItems = store.inventory.filter((inv) => inv.investorId === selectedInvestorId);
   const investorContracts = store.contracts.filter((c) => c.investorId === selectedInvestorId);
 
@@ -226,14 +341,14 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
     return investorItems.reduce((sum, item) => sum + item.totalCostIQD, 0);
   }, [investorItems]);
 
-  const activeLoansPrincipal = useMemo(() => {
-    return investorContracts.reduce((sum, c) => {
-      const unpaid = c.schedules && c.schedules.length > 0
-        ? c.schedules.filter(s => s.status !== 'PAID').reduce((sSum, s) => sSum + (s.principalAmountIQD || 0), 0)
-        : (c.financedAmountIQD || 0);
-      return sum + unpaid;
-    }, 0);
-  }, [investorContracts]);
+  const selectedInvestorRemainingDebts = useMemo(() => {
+    if (!selectedInvestorId) {
+      return summarizeContractsRemainingDebts([]);
+    }
+    return summarizeContractsRemainingDebts(investorContracts, { investorId: selectedInvestorId });
+  }, [investorContracts, selectedInvestorId]);
+
+  const activeLoansPrincipal = selectedInvestorRemainingDebts.investorPrincipalIQD;
 
   const totalNetPortfolioValuation = useMemo(() => {
     return (investorWallet?.balance || 0) + totalInventoryValuation + activeLoansPrincipal;
@@ -516,7 +631,6 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
   const totalInventoryValuationAll = store.inventory
     .filter((i) => i.status !== 'FULLY_FINANCED' && (i.quantity ?? 0) > 0)
     .reduce((sum, i) => sum + ((i.quantity || 0) * (i.unitCostIQD || 0)), 0);
-  const totalLoansValuationAll = store.contracts.reduce((sum, c) => sum + c.totalSalePriceIQD, 0);
 
   const handleSharePercentChange = (investorShare: number) => {
     const validShare = Math.min(100, Math.max(0, investorShare));
@@ -639,6 +753,21 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         setIsAddModalOpen(false);
         setNotification(`✅ ${result.message}`);
         setTimeout(() => setNotification(null), 5000);
+
+        const initialReceipt = buildInitialInvestorDepositReceipt({
+          investor: result.investor,
+          wallet: result.wallet || result.data?.wallet,
+          transaction: result.transaction || result.data?.transaction,
+          capitalAmount: payload.capitalAmount,
+          isReferralPartner: payload.isReferralPartner,
+          date: payload.date,
+          notes: payload.notes,
+          fallbackReferenceNo: getNextDepositReceiptNumber(store.transactions, store.numberingResetEpoch)
+        });
+        if (initialReceipt) {
+          setSelectedDepositReceipt(initialReceipt);
+          setIsDepositReceiptModalOpen(true);
+        }
 
         setFormData({
           name: '',
@@ -867,7 +996,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
           }`}
         >
           <FileText className="w-4 h-4 text-blue-400" />
-          <span>عقود التمويل والقروض</span>
+          <span>عقود التمويل والتقسيط</span>
           <span className="px-2 py-0.5 rounded-full bg-slate-950 text-[10px] text-blue-400/80">
             {store.contracts.length}
           </span>
@@ -982,23 +1111,25 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
             </div>
           </div>
 
-          {/* Master Table - 5 Columns */}
+          {/* Master Table - 7 Columns */}
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
               <thead className="bg-slate-950/80 text-slate-400 text-xs font-semibold border-b border-slate-800">
                 <tr>
-                  <th className="py-4 px-6">المستثمر</th>
-                  <th className="py-4 px-6">نسب توزيع الأرباح</th>
-                  <th className="py-4 px-6">رأس المال المودع</th>
-                  <th className="py-4 px-6">السيولة المتاحة بالصندوق</th>
-                  <th className="py-4 px-6">الأرباح المستحصلة</th>
-                  <th className="py-4 px-6 text-center">الإجراءات والتقارير</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">المستثمر</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">نسب توزيع الأرباح</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">رأس المال المودع</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">السيولة المتاحة بالصندوق</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">ذمم قيد السداد (له)</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">الأرباح المستحصلة</th>
+                  <th className="py-3.5 px-4 text-center whitespace-nowrap">الإجراءات والتقارير</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {filteredInvestors.length > 0 ? (
                   filteredInvestors.map((investor) => {
                     const wallet = store.wallets.find((w) => w.id === investor.walletId);
+                    const invDebts = summarizeContractsRemainingDebts(store.contracts, { investorId: investor.id });
                     const hidden = isInvestorHidden(investor.id);
                     const referredCount = store.investors.filter(
                       i => i.contract.referrerId === investor.id || i.referredById === investor.id
@@ -1017,29 +1148,29 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                         }}
                       >
                         {/* Investor Name & Privacy Toggle */}
-                        <td className="py-5 px-6">
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-11 h-11 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-emerald-400 font-bold text-sm group-hover:border-emerald-500 transition-colors shrink-0">
+                        <td className="py-4 px-4">
+                          <div className="flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-10 h-10 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-emerald-400 font-bold text-sm group-hover:border-emerald-500 transition-colors shrink-0">
                                 {hidden ? '🔒' : investor.name.charAt(0)}
                               </div>
-                              <div>
-                                <p className="font-bold text-white text-base group-hover:text-emerald-400 transition-colors">
+                              <div className="min-w-0">
+                                <p className="font-bold text-white text-sm sm:text-base group-hover:text-emerald-400 transition-colors whitespace-nowrap">
                                   {hidden ? '•••••••• (مخفي)' : <PrivacyMaskedText id={`inv-tbl-name-${investor.id}`} value={investor.name} label={`المستثمر: ${investor.name}`} />}
                                 </p>
                                 <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                   {investor.isReferralPartner && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30 whitespace-nowrap">
                                       🤝 شريك إحالة
                                     </span>
                                   )}
                                   {wasReferred && !investor.isReferralPartner && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/30">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/30 whitespace-nowrap">
                                       المُحيل: <PrivacyMaskedText id={`inv-tbl-ref-${investor.id}`} value={referrerName} label={`المحيل: ${referrerName}`} size="xs" /> (%{refSharePercent})
                                     </span>
                                   )}
                                   {referredCount > 0 && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/30">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/30 whitespace-nowrap">
                                       مُحيل لـ ({referredCount}) مستثمرين
                                     </span>
                                   )}
@@ -1063,59 +1194,69 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                         </td>
 
                         {/* Profit Split % */}
-                        <td className="py-5 px-6">
-                          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-400 font-bold text-xs border border-emerald-500/20">
-                            <span>المستثمر: %{investor.contract.investorSharePercent}</span>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-400 font-bold text-xs border border-emerald-500/20 whitespace-nowrap">
+                            <span className="whitespace-nowrap">المستثمر: %{investor.contract.investorSharePercent}</span>
                             <span className="text-slate-500">|</span>
-                            <span className="text-blue-400">الشركة: %{investor.contract.companySharePercent}</span>
+                            <span className="text-blue-400 whitespace-nowrap">الشركة: %{investor.contract.companySharePercent}</span>
                           </div>
                         </td>
 
                         {/* Deposited Capital */}
-                        <td className="py-5 px-6">
+                        <td className="py-4 px-4 whitespace-nowrap">
                           <PrivacyMaskedAmount id={`inv-cap-${investor.id}`} value={investor.totalCapitalDeposited} label={`رأس مال: ${investor.name}`} size="md" />
                         </td>
 
                         {/* Available Liquidity */}
-                        <td className="py-5 px-6">
+                        <td className="py-4 px-4 whitespace-nowrap">
                           <PrivacyMaskedAmount id={`inv-liq-${investor.id}`} value={wallet?.balance || 0} label={`سيولة: ${investor.name}`} size="md" />
                         </td>
 
+                        {/* Investor Remaining Receivables in Market */}
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <PrivacyMaskedAmount id={`inv-debt-${investor.id}`} value={invDebts.investorRemainingIQD} label={`ذمم قيد السداد: ${investor.name}`} size="md" />
+                          {!hidden && invDebts.investorRemainingIQD > 0 && (
+                            <span className="text-[10px] text-slate-400 block mt-0.5 whitespace-nowrap">
+                              أصل: {formatNumber(invDebts.investorPrincipalIQD)} + ربح: {formatNumber(invDebts.investorProfitIQD)}
+                            </span>
+                          )}
+                        </td>
+
                         {/* Earned Profits */}
-                        <td className="py-5 px-6">
+                        <td className="py-4 px-4 whitespace-nowrap">
                           <PrivacyMaskedAmount id={`inv-prof-${investor.id}`} value={investor.totalProfitsEarned} label={`أرباح: ${investor.name}`} size="md" />
                           {investor.totalReferralCommissionsEarned ? (
-                            <span className="text-[10px] text-amber-400/90 block mt-0.5">
+                            <span className="text-[10px] text-amber-400/90 block mt-0.5 whitespace-nowrap">
                               منها {formatIQD(investor.totalReferralCommissionsEarned)} د.ع عمولات إحالة
                             </span>
                           ) : null}
                         </td>
 
-                        {/* Actions / Custom Statement & Edit */}
-                        <td className="py-5 px-6 text-center">
-                          <div className="inline-flex items-center justify-center gap-2 flex-wrap">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openEditModal(investor);
-                              }}
-                              className="px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 hover:text-amber-300 font-bold text-xs inline-flex items-center gap-1.5 transition-colors border border-amber-500/30 shadow-sm active:scale-95"
-                              title="تعديل بيانات المستثمر أو الوسيط ونسبة العمولة"
-                            >
-                              <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                              <span>تعديل البيانات / العمولة</span>
-                            </button>
+                        {/* Actions / Compact Single-Row Dashboard Buttons */}
+                        <td className="py-4 px-4 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center justify-center gap-1.5 flex-nowrap whitespace-nowrap">
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedInvestorId(investor.id);
                                 setIsStatementModalOpen(true);
                               }}
-                              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition-colors border border-slate-700/60 shadow-sm active:scale-95"
+                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition-colors border border-slate-700/60 shadow-sm active:scale-95 whitespace-nowrap"
                               title="عرض وطباعة كشف حساب مخصص"
                             >
-                              <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>كشف حساب مخصص</span>
+                              <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span>كشف حساب</span>
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditModal(investor);
+                              }}
+                              className="p-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 hover:text-amber-300 inline-flex items-center justify-center transition-colors border border-amber-500/30 shadow-sm active:scale-95 shrink-0"
+                              title="تعديل البيانات / العمولة"
+                              aria-label="تعديل البيانات / العمولة"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             {hasPermission('INVESTORS_MANAGE') && (
                               <button
@@ -1123,11 +1264,11 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                                   e.stopPropagation();
                                   openDeleteModal(investor);
                                 }}
-                                className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 font-bold text-xs inline-flex items-center gap-1.5 transition-colors border border-rose-500/30 shadow-sm active:scale-95"
+                                className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 inline-flex items-center justify-center transition-colors border border-rose-500/30 shadow-sm active:scale-95 shrink-0"
                                 title="حذف المستثمر والتحقق من الذمة"
+                                aria-label="حذف المستثمر"
                               >
-                                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                                <span>حذف المستثمر</span>
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
@@ -1137,7 +1278,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                   })
                 ) : (
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-400 text-sm">
+                    <td colSpan={7} className="py-12 text-center text-slate-400 text-sm">
                       لا يوجد مستثمرين يطابقون نتيجة البحث الحالية
                     </td>
                   </tr>
@@ -1484,6 +1625,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
             <div className="grid grid-cols-1 gap-4">
               {filteredContracts.map((contract) => {
                 const hidden = isInvestorHidden(contract.investorId);
+                const settled = isContractCompleted(contract);
 
                 return (
                   <div
@@ -1503,8 +1645,14 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                         </p>
                       </div>
 
-                      <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold border border-emerald-500/20 shrink-0 self-start sm:self-auto">
-                        عقد إقراض نشط
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-bold border shrink-0 self-start sm:self-auto ${
+                          settled
+                            ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+                            : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                        }`}
+                      >
+                        {settled ? 'مسدّد بالكامل' : 'عقد تقسيط نشط'}
                       </span>
                     </div>
 
@@ -1535,7 +1683,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
             </div>
           ) : (
             <div className="py-12 text-center text-slate-400 text-sm">
-              لا توجد عقود إقراض ممولة تطابق البحث الحالية
+              لا توجد عقود تقسيط ممولة تطابق البحث الحالية
             </div>
           )}
         </div>
@@ -1543,488 +1691,62 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
 
       {/* Tab 4: Detailed Individual Investor Portfolio */}
       {viewMode === 'details' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Investor Sidebar Selector */}
-          <div className="space-y-3">
-            <h3 className="font-bold text-white text-sm px-1">اختر المستثمر لتصفح محفظته التفصيلية</h3>
-            <div className="space-y-2.5">
-              {capitalInvestors.map((investor) => {
-                const isSelected = investor.id === selectedInvestorId;
-                const hidden = isInvestorHidden(investor.id);
-                return (
-                  <div
-                    key={investor.id}
-                    onClick={() => setSelectedInvestorId(investor.id)}
-                    className={`p-4 rounded-2xl border cursor-pointer transition-all ${
-                      isSelected
-                        ? 'bg-slate-800 border-emerald-500 shadow-lg shadow-emerald-500/10'
-                        : 'bg-slate-900 border-slate-800 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-white text-sm">
-                        {hidden ? '•••••••• (مخفي)' : investor.name}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-bold text-[11px]">
-                        %{investor.contract.investorSharePercent} الربح
-                      </span>
-                    </div>
+        selectedInvestor ? (
+          <div className="space-y-6">
+            <InvestorPortfolioHeader
+              capitalInvestors={capitalInvestors}
+              allInvestors={store.investors}
+              selectedInvestor={selectedInvestor}
+              investorWallet={investorWallet}
+              isInvestorHidden={isInvestorHidden}
+              onSelectInvestor={setSelectedInvestorId}
+              onTogglePrivacy={toggleInvestorPrivacy}
+              hasPermission={hasPermission}
+              onEditInvestor={openEditModal}
+              onDeleteInvestor={openDeleteModal}
+              onOpenStatement={() => setIsStatementModalOpen(true)}
+              onOpenWithdraw={() => {
+                const nextNum = getNextInvestorWithdrawalReceiptNumber(store.transactions);
+                setWithdrawFormData({
+                  amountIQD: Math.min(1000000, investorWallet?.balance || 0),
+                  type: 'PROFIT_WITHDRAWAL',
+                  notes: '',
+                  receiptNo: nextNum,
+                  date: new Date().toISOString().split('T')[0],
+                });
+                setIsWithdrawModalOpen(true);
+              }}
+              totalWithdrawnAmount={totalWithdrawnAmount}
+              withdrawalsCount={investorWithdrawals.length}
+              totalInventoryValuation={totalInventoryValuation}
+              inventoryItemsCount={investorItems.length}
+              inStockItemsCount={investorItems.filter(isInventoryItemInStock).length}
+              investorRemainingIQD={selectedInvestorRemainingDebts.investorRemainingIQD}
+              investorPrincipalIQD={selectedInvestorRemainingDebts.investorPrincipalIQD}
+              investorProfitIQD={selectedInvestorRemainingDebts.investorProfitIQD}
+              contractsCount={investorContracts.length}
+              totalNetPortfolioValuation={totalNetPortfolioValuation}
+              activeSubTab={portfolioSubTab}
+              onSelectSubTab={setPortfolioSubTab}
+            />
 
-                    <div className="grid grid-cols-2 gap-2 text-xs mt-2.5 pt-2.5 border-t border-slate-700/40">
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">رأس المال:</span>
-                        <span className="font-bold text-white">
-                          {hidden ? '••••••••' : `${formatNumber(investor.totalCapitalDeposited)} د.ع`}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px]">السيولة بالصندوق:</span>
-                        <span className="font-bold text-emerald-400">
-                          {hidden ? '••••••••' : `${formatNumber(investor.availableLiquidity)} د.ع`}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <InvestorPortfolioTabs
+              key={selectedInvestor.id}
+              activeSubTab={portfolioSubTab}
+              onSelectSubTab={setPortfolioSubTab}
+              contracts={investorContracts}
+              inventoryItems={investorItems}
+              withdrawals={investorWithdrawals}
+              totalWithdrawnAmount={totalWithdrawnAmount}
+              onOpenStatementModal={() => setIsStatementModalOpen(true)}
+              onOpenWithdrawalReceipt={handleOpenPastWithdrawalReceipt}
+            />
           </div>
-
-          {/* Portfolio Dashboard Breakdown */}
-          {selectedInvestor ? (
-            <div className="lg:col-span-2 space-y-6">
-              <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-6 shadow-xl">
-                {/* Investor Profile Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-                  <div>
-                    <h2 className="text-2xl font-black text-white tracking-tight flex items-center gap-3">
-                      <span>{isInvestorHidden(selectedInvestor.id) ? '•••••••• (بيانات مشفّرة)' : selectedInvestor.name}</span>
-                      <button
-                        onClick={(e) => toggleInvestorPrivacy(selectedInvestor.id, e)}
-                        title={isInvestorHidden(selectedInvestor.id) ? 'إظهار بيانات هذا المستثمر' : 'إخفاء بيانات هذا المستثمر'}
-                        className="p-1 rounded-xl bg-slate-800 text-slate-400 hover:text-amber-400 transition-colors"
-                      >
-                        {isInvestorHidden(selectedInvestor.id) ? (
-                          <EyeOff className="w-4 h-4 text-amber-400" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </h2>
-                    <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
-                      <span>الهاتف: <strong className="text-slate-200">{isInvestorHidden(selectedInvestor.id) ? '••••••••' : selectedInvestor.phone}</strong></span>
-                      <span>•</span>
-                      <span>العنوان: <strong className="text-slate-200">{isInvestorHidden(selectedInvestor.id) ? '••••••••' : (selectedInvestor.address || 'سامراء')}</strong></span>
-                      <span>•</span>
-                      <span>الهوية: <strong className="text-slate-200">{isInvestorHidden(selectedInvestor.id) ? '••••••••' : selectedInvestor.nationalId}</strong></span>
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
-                    <div className="px-4 py-2.5 rounded-2xl bg-emerald-950/40 border border-emerald-500/30 text-left">
-                      <p className="text-[10px] text-emerald-400 font-medium">صندوق المحفظة المستقلة</p>
-                      <div className="text-xl font-black text-emerald-400 font-mono">
-                        <PrivacyMaskedAmount id={`inv-det-bal-${selectedInvestor.id}`} value={investorWallet?.balance || 0} label={`صندوق محفظة: ${selectedInvestor.name}`} size="md" />
-                      </div>
-                    </div>
-
-                    {hasPermission('INVESTORS_MANAGE') && (
-                      <button
-                        onClick={() => openEditModal(selectedInvestor)}
-                        className="px-4 py-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center gap-2 border border-amber-500/30 transition-all active:scale-95 shrink-0 cursor-pointer"
-                        title="تعديل بيانات المستثمر أو الوسيط ونسبة العمولة"
-                      >
-                        <Edit3 className="w-4 h-4 text-amber-400" />
-                        <span>تعديل البيانات / العمولة</span>
-                      </button>
-                    )}
-
-                    {hasPermission('INVESTORS_MANAGE') && (
-                      <button
-                        onClick={() => openDeleteModal(selectedInvestor)}
-                        className="px-4 py-3 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-xs flex items-center gap-2 border border-rose-500/30 transition-all active:scale-95 shrink-0 cursor-pointer"
-                        title="حذف المستثمر والتحقق من الذمة"
-                      >
-                        <Trash2 className="w-4 h-4 text-rose-400" />
-                        <span>حذف المستثمر</span>
-                      </button>
-                    )}
-
-                    {hasPermission('INVESTORS_STATEMENT_PRINT') && (
-                      <button
-                        onClick={() => setIsStatementModalOpen(true)}
-                        className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-2 border border-slate-700 transition-all active:scale-95 shrink-0 cursor-pointer"
-                        title="عرض وطباعة كشف حساب مخصص للمستثمر"
-                      >
-                        <FileText className="w-4 h-4 text-emerald-400" />
-                        <span>كشف حساب مخصص</span>
-                      </button>
-                    )}
-
-                    {hasPermission('INVESTORS_WITHDRAW') && (
-                      <button
-                        onClick={() => {
-                          const nextNum = getNextInvestorWithdrawalReceiptNumber(store.transactions);
-                          setWithdrawFormData({
-                            amountIQD: Math.min(1000000, investorWallet?.balance || 0),
-                            type: 'PROFIT_WITHDRAWAL',
-                            notes: '',
-                            receiptNo: nextNum,
-                            date: new Date().toISOString().split('T')[0]
-                          });
-                          setIsWithdrawModalOpen(true);
-                        }}
-                        className="px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all active:scale-95 shrink-0 cursor-pointer"
-                        title="سحب نقدي من محفظة المستثمر"
-                      >
-                        <ArrowDownLeft className="w-4 h-4" />
-                        <span>سحب نقدي للمستثمر</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* 6 Expanded Insight Metrics Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {/* 1. إجمالي رأس المال المودع */}
-                  <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between text-slate-400">
-                      <span className="text-[11px] font-semibold">رأس المال المودع</span>
-                      <Wallet className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-white font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-cap-${selectedInvestor.id}`} value={selectedInvestor.totalCapitalDeposited} label={`رأس مال: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-slate-500 block">الإيداع التأسيسي</span>
-                  </div>
-
-                  {/* 2. السيولة النقدية المتاحة بالصندوق */}
-                  <div className="p-3.5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-1">
-                    <div className="flex items-center justify-between text-emerald-400">
-                      <span className="text-[11px] font-semibold">السيولة المتاحة</span>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-emerald-400 font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-liq-${selectedInvestor.id}`} value={investorWallet?.balance || 0} label={`سيولة: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-emerald-500/80 block">جاهز للاستثمار أو السحب</span>
-                  </div>
-
-                  {/* 3. إجمالي المبالغ المسحوبة (NEW) */}
-                  <div className="p-3.5 rounded-2xl bg-amber-950/20 border border-amber-500/30 space-y-1">
-                    <div className="flex items-center justify-between text-amber-400">
-                      <span className="text-[11px] font-semibold">المبالغ المسحوبة</span>
-                      <ArrowDownLeft className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-amber-400 font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-withdrawn-${selectedInvestor.id}`} value={totalWithdrawnAmount} label={`المسحوبات: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-amber-500/80 block">{investorWithdrawals.length} حركات سحب نقدية</span>
-                  </div>
-
-                  {/* 4. الأرباح المستحصلة للمستثمر */}
-                  <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between text-slate-400">
-                      <span className="text-[11px] font-semibold">الأرباح المستحصلة</span>
-                      <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-emerald-300 font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-profits-${selectedInvestor.id}`} value={selectedInvestor.totalProfitsEarned} label={`الأرباح: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-slate-500 block">من الأقساط المسددة</span>
-                  </div>
-
-                  {/* 5. بضائع وأصول المخزن */}
-                  <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between text-slate-400">
-                      <span className="text-[11px] font-semibold">بضاعة المخزن</span>
-                      <Boxes className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-white font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-invval-${selectedInvestor.id}`} value={totalInventoryValuation} label={`قيمة المخزون: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-slate-500 block">{investorItems.length} مواد ممولة</span>
-                  </div>
-
-                  {/* 6. التمويلات والديون القائمة */}
-                  <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between text-slate-400">
-                      <span className="text-[11px] font-semibold">التمويلات القائمة</span>
-                      <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-blue-300 font-mono truncate">
-                      <PrivacyMaskedAmount id={`inv-det-activeinv-${selectedInvestor.id}`} value={activeLoansPrincipal} label={`التمويلات القائمة: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                    <span className="text-[10px] text-slate-500 block">{investorContracts.length} عقود تقسيط</span>
-                  </div>
-                </div>
-
-                {/* Contract & Net Portfolio Breakdown Card */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-950/90 border border-slate-800">
-                  <div className="text-center sm:text-right border-b sm:border-b-0 sm:border-l border-slate-800/80 pb-2 sm:pb-0 sm:pl-3">
-                    <p className="text-[11px] text-slate-400">حصة المستثمر من الربح</p>
-                    <p className="text-lg font-black text-emerald-400">%{selectedInvestor.contract.investorSharePercent}</p>
-                  </div>
-
-                  <div className="text-center sm:text-right border-b sm:border-b-0 sm:border-l border-slate-800/80 pb-2 sm:pb-0 sm:pl-3">
-                    <p className="text-[11px] text-slate-400">عمولة الشركة الإدارية</p>
-                    <p className="text-lg font-black text-blue-400">%{selectedInvestor.contract.companySharePercent}</p>
-                  </div>
-
-                  <div className="text-center sm:text-right border-b sm:border-b-0 sm:border-l border-slate-800/80 pb-2 sm:pb-0 sm:pl-3">
-                    <p className="text-[11px] text-slate-400">سياسة الخسارة</p>
-                    <p className="text-xs font-bold text-purple-300 mt-1">
-                      {selectedInvestor.contract.lossSharingPolicy === 'SHARED' ? 'مشاركة حسب النسبة' : 'مضمون من الشركة'}
-                    </p>
-                  </div>
-
-                  <div className="text-center sm:text-right">
-                    <p className="text-[11px] text-slate-400">صافي القيمة الكلية للمحفظة</p>
-                    <div className="text-sm font-black text-white font-mono mt-0.5">
-                      <PrivacyMaskedAmount id={`inv-det-totalnet-${selectedInvestor.id}`} value={totalNetPortfolioValuation} label={`صافي القيمة الكلية: ${selectedInvestor.name}`} size="xs" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Referral Network Breakdown (شبكة الإحالة والعمولات) */}
-                {(() => {
-                  const referredInvestors = store.investors.filter(
-                    (inv) => inv.contract.referrerId === selectedInvestor.id || inv.referredById === selectedInvestor.id
-                  );
-                  const totalRefCommissions = selectedInvestor.totalReferralCommissionsEarned || 0;
-                  const isReferrer = referredInvestors.length > 0;
-                  const wasReferred = Boolean(selectedInvestor.contract.referrerId || selectedInvestor.referredById);
-                  const referrer = wasReferred
-                    ? store.investors.find(i => i.id === (selectedInvestor.contract.referrerId || selectedInvestor.referredById))
-                    : null;
-
-                  if (!isReferrer && !wasReferred && !selectedInvestor.isReferralPartner) return null;
-
-                  return (
-                    <div className="p-5 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/30 border border-indigo-500/30 space-y-4 shadow-inner">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
-                            <Users className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold text-white text-sm">نظام الإحالة واستقطاب رؤوس الأموال</h4>
-                            <p className="text-[11px] text-slate-400">
-                              {selectedInvestor.isReferralPartner
-                                ? 'شريك إحالة معتمد في النظام (تجميع عمولات الإحالة وسحبها دون الحاجة لرأس مال)'
-                                : isReferrer
-                                ? `مُحيل معتمد استقطب (${referredInvestors.length}) مستثمرين للشركة`
-                                : 'مستثمر مُحال عبر شريك إحالة معتمد'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="text-left sm:text-right">
-                          <span className="text-[10px] text-slate-400 block">إجمالي عمولات الإحالة المستحصلة:</span>
-                          <strong className="text-emerald-400 font-mono text-sm sm:text-base">
-                            {formatIQD(totalRefCommissions)} د.ع
-                          </strong>
-                        </div>
-                      </div>
-
-                      {/* Was Referred Banner */}
-                      {wasReferred && (
-                        <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs">
-                          <span className="text-slate-300">
-                            تم استقطاب هذا المستثمر بواسطة: <strong className="text-white">{referrer?.name || selectedInvestor.contract.referrerName || selectedInvestor.referredByName}</strong>
-                          </span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20 font-bold font-mono">
-                            عمولة المُحيل: %{selectedInvestor.contract.referrerSharePercent || selectedInvestor.referralSharePercent || 0}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Referred Investors List */}
-                      {isReferrer && (
-                        <div className="space-y-2">
-                          <span className="text-xs font-bold text-slate-300 block">
-                            المستثمرون الذين تم استقطابهم بواسطة {selectedInvestor.name} ({referredInvestors.length}):
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            {referredInvestors.map((refInv) => {
-                              const refCut = refInv.contract.referrerSharePercent || refInv.referralSharePercent || 0;
-                              return (
-                                <div key={refInv.id} className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 text-xs space-y-1.5">
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-bold text-white">{refInv.name}</span>
-                                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 font-bold text-[10px] font-mono">
-                                      عمولة الإحالة: %{refCut}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/60 pt-1">
-                                    <span>رأس المال: <strong className="text-slate-200 font-mono">{formatIQD(refInv.totalCapitalDeposited)} د.ع</strong></span>
-                                    <span>نسبة المستثمر: <strong className="text-emerald-400 font-mono">%{refInv.contract.investorSharePercent}</strong></span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Investor Cash Withdrawals History (سجل المسحوبات النقدية) */}
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                      <ArrowDownLeft className="w-4 h-4 text-amber-400" />
-                      <span>سجل حركات السحب وسندات الصرف</span>
-                    </h3>
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => setIsStatementModalOpen(true)}
-                        className="text-xs text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1.5 transition-colors bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>كشف حساب تفصيلي</span>
-                      </button>
-                      <span className="text-xs text-amber-400 font-bold">
-                        {investorWithdrawals.length} حركات • إجمالي {formatIQD(totalWithdrawnAmount)} د.ع
-                      </span>
-                    </div>
-                  </div>
-
-                  {investorWithdrawals.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                      {investorWithdrawals.map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-amber-400 font-bold bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
-                                {tx.referenceNo || 'سند صرف'}
-                              </span>
-                              <span className="text-slate-400 text-[11px]">{tx.date}</span>
-                              <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px]">
-                                {tx.description?.includes('أرباح') ? 'سحب أرباح' : tx.description?.includes('رأس') ? 'سحب رأس مال' : 'سحب نقدي'}
-                              </span>
-                            </div>
-                            <p className="text-slate-300 text-[11px]">{tx.description}</p>
-                          </div>
-
-                          <div className="flex items-center gap-2.5 self-end sm:self-center shrink-0">
-                            <div className="text-left sm:text-right">
-                              <span className="font-mono font-bold text-amber-400 text-sm block">
-                                -{formatIQD(tx.amountIQD)} د.ع
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenPastWithdrawalReceipt(tx)}
-                              className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-amber-400 border border-slate-800 hover:border-amber-500/30 transition-all flex items-center gap-1.5 text-[11px] font-bold"
-                              title="عرض وطباعة سند الصرف A5"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-amber-400" />
-                              <span className="hidden sm:inline">طباعة السند</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-4 rounded-2xl bg-slate-950/40 border border-slate-800/60 text-center text-slate-400 text-xs">
-                      لا توجد أي حركات سحب نقدية مسجلة لهذه المحفظة حتى الآن (0 د.ع)
-                    </div>
-                  )}
-                </div>
-
-                {/* Investor Owned Assets */}
-                <div className="space-y-4 pt-2">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <h3 className="font-bold text-white text-base flex items-center gap-2">
-                      <Boxes className="w-5 h-5 text-amber-400" />
-                      <span>المواد والأصول بالمخزن</span>
-                    </h3>
-                    <span className="text-xs text-amber-400 font-bold">{investorItems.length} مواد</span>
-                  </div>
-
-                  {investorItems.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-3">
-                      {investorItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 flex items-center justify-between text-xs"
-                        >
-                          <div>
-                            <p className="font-bold text-white text-sm">{item.name}</p>
-                            <p className="text-slate-400 text-[11px] mt-0.5">
-                              رمز المادة: <span className="font-mono text-amber-300">{item.sku}</span> • التصنيف: {item.category}
-                            </p>
-                          </div>
-
-                          <div className="text-left">
-                            <PrivacyMaskedAmount id={`inv-det-item-cost-${item.id}`} value={item.totalCostIQD} label={`تكلفة المادة: ${item.name}`} size="xs" />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-6 rounded-2xl bg-slate-950/40 border border-slate-800 text-center text-slate-400 text-xs">
-                      لا توجد مواد حالياً في المخزن مسجلة باسم هذا المستثمر
-                    </div>
-                  )}
-                </div>
-
-                {/* Investor Funded Loans */}
-                <div className="space-y-4 pt-2">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <h3 className="font-bold text-white text-base flex items-center gap-2">
-                      <FileText className="w-5 h-5 text-blue-400" />
-                      <span>عقود الإقراض والعملاء الممولة</span>
-                    </h3>
-                    <span className="text-xs text-blue-400 font-bold">{investorContracts.length} عقود إقراض</span>
-                  </div>
-
-                  {investorContracts.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-3">
-                      {investorContracts.map((c) => (
-                        <div
-                          key={c.id}
-                          className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3 text-xs"
-                        >
-                          <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">
-                            <span className="font-bold text-white text-sm">عقد #{getContractNumber(c)} — {c.borrowerName}</span>
-                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-bold text-[11px]">
-                              عقد نشط
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-3 gap-2 text-slate-300 text-center">
-                            <div className="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                              <span className="text-slate-400 block text-[10px]">مبلغ التقسيط:</span>
-                              <PrivacyMaskedAmount id={`inv-det-loan-price-${c.id}`} value={c.totalSalePriceIQD} label={`سعر البيع: ${c.borrowerName}`} size="xs" />
-                            </div>
-                            <div className="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                              <span className="text-slate-400 block text-[10px]">المقدمة:</span>
-                              <PrivacyMaskedAmount id={`inv-det-loan-dp-${c.id}`} value={c.downPaymentIQD} label={`المقدمة: ${c.borrowerName}`} size="xs" />
-                            </div>
-                            <div className="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                              <span className="text-slate-400 block text-[10px]">القسط الشهري:</span>
-                              <PrivacyMaskedAmount id={`inv-det-loan-inst-${c.id}`} value={c.monthlyInstallmentIQD} label={`القسط: ${c.borrowerName}`} size="xs" />
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-6 rounded-2xl bg-slate-950/40 border border-slate-800 text-center text-slate-400 text-xs">
-                      لا توجد عقود أقساط ممولة من هذا المستثمر حالياً
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        ) : (
+          <div className="p-10 rounded-3xl bg-slate-900 border border-slate-800 text-center text-slate-400 text-sm">
+            لا يوجد مستثمرون مسجّلون حالياً لعرض تفاصيل المحفظة الفردية.
+          </div>
+        )
       )}
 
       {/* Add Investor Modal Dialog */}
@@ -2682,6 +2404,73 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                 />
               </div>
 
+              {/* Capital Deposits Section (Initial & Subsequent Top-ups) */}
+              {editingInvestor && editingInvestorDeposits.length > 0 && (
+                <div className="p-4 rounded-2xl bg-emerald-950/15 border border-emerald-500/25 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4 text-emerald-400" />
+                      <span>رأس المال المودع وقيود الإيداع ({editingInvestorDeposits.length})</span>
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      الإجمالي: <strong className="text-emerald-400">{formatNumber(editingInvestor.totalCapitalDeposited)} د.ع</strong>
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+                    {editingInvestorDeposits.map((depTx) => {
+                      const voucherLabel = resolveTransactionVoucherNo(
+                        depTx,
+                        store.transactions,
+                        store.numberingResetEpoch
+                      );
+                      return (
+                        <div
+                          key={depTx.id}
+                          className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                              <span className="font-mono font-bold text-amber-300">{voucherLabel}</span>
+                              <span className="text-slate-500 font-mono">• {depTx.date}</span>
+                            </div>
+                            <p className="text-slate-300 text-[11px] truncate" title={depTx.description}>
+                              {depTx.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="font-mono font-black text-emerald-400 text-xs">
+                              {formatNumber(depTx.amountIQD)} د.ع
+                            </span>
+                            {onUpdateDeposit && hasPermission('INVESTORS_MANAGE') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingDepositTarget({
+                                    transaction: depTx,
+                                    walletName:
+                                      editingInvestorWallet?.ownerName ||
+                                      `صندوق المستثمر ${editingInvestor.name}`,
+                                    currentBalanceIQD:
+                                      editingInvestorWallet?.balance ?? editingInvestor.availableLiquidity,
+                                    currentTotalCapitalIQD: editingInvestor.totalCapitalDeposited,
+                                    voucherLabel,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold text-[11px] flex items-center gap-1 transition-all"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>تعديل المبلغ</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-800">
                 <button
                   type="button"
@@ -2724,7 +2513,24 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         investorsList={capitalInvestors}
         walletsList={store.wallets}
         contracts={store.contracts}
+        onUpdateDeposit={onUpdateDeposit}
         store={store}
+      />
+
+      {/* Edit Deposit Amount Modal */}
+      <EditDepositModal
+        isOpen={!!editingDepositTarget}
+        onClose={() => setEditingDepositTarget(null)}
+        target={editingDepositTarget}
+        onSubmitEdit={async (payload) => {
+          if (!onUpdateDeposit) return { success: false, message: 'ميزة تعديل الإيداع غير متاحة' };
+          const res = await onUpdateDeposit(payload);
+          if (res.success) {
+            setNotification(`✅ ${res.message}`);
+            setTimeout(() => setNotification(null), 5000);
+          }
+          return res;
+        }}
       />
 
       {/* Official Investor Cash Withdrawal Receipt Modal (وصل صرف نقدي نصف A4 = A5) */}
@@ -2732,6 +2538,15 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         isOpen={isWithdrawReceiptModalOpen}
         onClose={() => setIsWithdrawReceiptModalOpen(false)}
         receipt={selectedWithdrawReceipt}
+        companyProfile={store.companyProfile}
+        store={store}
+      />
+
+      {/* Official Initial Capital Deposit Receipt Modal (وصل استلام وقبض رأس مال مطابق لوصل الإيداع) */}
+      <DepositReceiptModal
+        isOpen={isDepositReceiptModalOpen}
+        onClose={() => setIsDepositReceiptModalOpen(false)}
+        receipt={selectedDepositReceipt}
         companyProfile={store.companyProfile}
         store={store}
       />

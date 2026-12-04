@@ -41,6 +41,7 @@ import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { PrivacyMaskedText } from '@/components/common/PrivacyMaskedText';
 import { getCapitalInvestors, getCapitalWallets } from '@/utils/investorSelectors';
 import { getNextDepositReceiptNumber } from '@/utils/receiptNumbering';
+import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
 
 interface FundsViewProps {
   store: SimulationStore;
@@ -50,6 +51,11 @@ interface FundsViewProps {
     notes?: string;
     date?: string;
   }) => any;
+  onUpdateDeposit?: (data: {
+    transactionId: string;
+    newAmountIQD: number;
+    passcode: string;
+  }) => Promise<{ success: boolean; message: string }>;
   onWithdrawCompany?: (data: {
     amountIQD: number;
     recipientName: string;
@@ -58,12 +64,13 @@ interface FundsViewProps {
     receiptNo?: string;
     date?: string;
   }) => any;
+  setActiveTab?: (tab: any) => void;
 }
 
 type OwnerTypeFilter = 'ALL' | 'COMPANY' | 'INVESTOR';
 type TxTypeFilter = 'ALL' | 'DEPOSIT' | 'PURCHASE_INVENTORY' | 'PAYMENT_RECEIVED' | 'EXPENSE' | 'REVENUE';
 
-export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, onWithdrawCompany }) => {
+export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, onUpdateDeposit, onWithdrawCompany, setActiveTab }) => {
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [ownerTypeFilter, setOwnerTypeFilter] = useState<OwnerTypeFilter>('ALL');
@@ -196,7 +203,14 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
     0
   );
   const totalInventoryValuationAll = store.inventory.reduce((sum, i) => sum + i.totalCostIQD, 0);
-  const totalLoansValuationAll = store.contracts.reduce((sum, c) => sum + c.totalSalePriceIQD, 0);
+  const portfolioRemainingDebts = React.useMemo(
+    () =>
+      summarizeContractsRemainingDebts(store.contracts, {
+        companyWalletId: store.companyWallet?.id,
+        knownInvestorIds: store.investors.map((i) => i.id)
+      }),
+    [store.contracts, store.companyWallet?.id, store.investors]
+  );
 
   // Filtered Wallets list
   const filteredWallets = allWallets.filter((w) => {
@@ -352,8 +366,12 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
     setIsDepositModalOpen(true);
   };
 
-  const openStatementModalForWallet = (walletId: string, e?: React.MouseEvent) => {
+  const openStatementModalForWallet = (walletId: string, e?: React.MouseEvent, isCompanyWallet?: boolean) => {
     if (e) e.stopPropagation();
+    if (isCompanyWallet && setActiveTab) {
+      setActiveTab('company_fund');
+      return;
+    }
     setSelectedWalletIdForStatement(walletId);
     setTxTypeFilter('ALL');
   };
@@ -484,7 +502,11 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
               {formatCurrency(totalCapitalDepositedAll)}
             </p>
             <p className="text-[11px] text-slate-400 mt-1">
-              مخزن: {formatCurrency(totalInventoryValuationAll)} | قروض: {formatCurrency(totalLoansValuationAll)}
+              مخزن: {formatCurrency(totalInventoryValuationAll)} | ذمم قيد السداد: {formatCurrency(portfolioRemainingDebts.totalRemainingIQD)}
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              للمستثمرين: <span className="text-teal-400 font-semibold">{formatCurrency(portfolioRemainingDebts.investorRemainingIQD)}</span> | للشركة:{' '}
+              <span className="text-indigo-400 font-semibold">{formatCurrency(portfolioRemainingDebts.companyRemainingIQD)}</span>
             </p>
           </div>
         </div>
@@ -559,14 +581,17 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
           const investorItems = store.inventory.filter((inv) => inv.investorId === investor?.id);
           const investorContracts = store.contracts.filter((c) => c.investorId === investor?.id);
 
-          // Calculate exact valuation from active inventory & contracts if investor
+          // Calculate exact valuation from active inventory & live unpaid schedules
           const inventoryValuation = isCompany
             ? 0
             : investorItems.reduce((sum, item) => sum + item.totalCostIQD, 0);
 
-          const loansValuation = isCompany
-            ? 0
-            : investorContracts.reduce((sum, c) => sum + c.totalSalePriceIQD, 0);
+          const investorRemainingDebts =
+            isCompany || !investor
+              ? null
+              : summarizeContractsRemainingDebts(investorContracts, {
+                  investorId: investor.id
+                });
 
           return (
             <div
@@ -652,27 +677,70 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
                   </p>
                 </div>
 
-                {/* Assets & Debts breakdown */}
+                {/* Company Remaining Receivables in Market */}
+                {isCompany && (
+                  <div className="mt-4 p-3.5 rounded-2xl bg-indigo-950/25 border border-indigo-500/30 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-indigo-300 font-semibold">
+                      <span className="flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>ذمم قيد السداد للشركة:</span>
+                      </span>
+                      <span className="text-indigo-400 font-mono text-[10px]">متبقية بذمة الزبائن</span>
+                    </div>
+                    <p className="text-base font-black text-indigo-300 font-mono tracking-tight">
+                      {formatCurrency(portfolioRemainingDebts.companyRemainingIQD)}
+                    </p>
+                    {portfolioRemainingDebts.referrerProfitIQD > 0 && !isPrivacyActive && (
+                      <p className="text-[10px] text-slate-400">
+                        صافي للشركة: {formatCurrency(portfolioRemainingDebts.companyNetProfitIQD)} • للمحيلين: {formatCurrency(portfolioRemainingDebts.referrerProfitIQD)}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Assets & Separated Live Debts breakdown */}
                 {!isCompany && (
-                  <div className="grid grid-cols-2 gap-3 text-xs mt-4">
-                    <div className="p-3 rounded-2xl bg-slate-950/50 border border-slate-800/80 space-y-1">
-                      <div className="flex items-center gap-1 text-[10px] text-slate-400">
-                        <Boxes className="w-3 h-3 text-amber-400" />
+                  <div className="space-y-2.5 text-xs mt-4">
+                    <div className="px-3 py-2.5 rounded-2xl bg-slate-950/50 border border-slate-800/80 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <Boxes className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         <span>بضائع بالمخزن:</span>
                       </div>
-                      <span className="font-bold text-amber-400 text-xs block">
+                      <span className="font-bold text-amber-400 text-xs font-mono">
                         {formatCurrency(inventoryValuation)}
                       </span>
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-slate-950/50 border border-slate-800/80 space-y-1">
-                      <div className="flex items-center gap-1 text-[10px] text-slate-400">
-                        <FileText className="w-3 h-3 text-purple-400" />
-                        <span>ذمم وقروض قيد السداد:</span>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-2xl bg-teal-950/20 border border-teal-500/30 space-y-1">
+                        <div className="flex items-center gap-1 text-[10px] text-teal-300 font-semibold">
+                          <FileText className="w-3 h-3 text-teal-400 shrink-0" />
+                          <span>ذمم قيد السداد (للمستثمر):</span>
+                        </div>
+                        <span className="font-black text-teal-300 text-xs font-mono block">
+                          {formatCurrency(investorRemainingDebts?.investorRemainingIQD || 0)}
+                        </span>
+                        {!isPrivacyActive && investorRemainingDebts && investorRemainingDebts.investorRemainingIQD > 0 && (
+                          <span className="text-[9.5px] text-slate-400 block leading-tight">
+                            أصل: {formatNumber(investorRemainingDebts.investorPrincipalIQD)} + ربح: {formatNumber(investorRemainingDebts.investorProfitIQD)}
+                          </span>
+                        )}
                       </div>
-                      <span className="font-bold text-purple-400 text-xs block">
-                        {formatCurrency(loansValuation)}
-                      </span>
+
+                      <div className="p-3 rounded-2xl bg-indigo-950/20 border border-indigo-500/30 space-y-1">
+                        <div className="flex items-center gap-1 text-[10px] text-indigo-300 font-semibold">
+                          <Building2 className="w-3 h-3 text-indigo-400 shrink-0" />
+                          <span>ذمم قيد السداد (للشركة):</span>
+                        </div>
+                        <span className="font-black text-indigo-300 text-xs font-mono block">
+                          {formatCurrency(investorRemainingDebts?.companyRemainingIQD || 0)}
+                        </span>
+                        {!isPrivacyActive && investorRemainingDebts && investorRemainingDebts.referrerProfitIQD > 0 && (
+                          <span className="text-[9.5px] text-slate-400 block leading-tight">
+                            صافي: {formatNumber(investorRemainingDebts.companyNetProfitIQD)} | محيل: {formatNumber(investorRemainingDebts.referrerProfitIQD)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -713,7 +781,7 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
                 </button>
 
                 <button
-                  onClick={(e) => openStatementModalForWallet(w.id, e)}
+                  onClick={(e) => openStatementModalForWallet(w.id, e, isCompany)}
                   className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors border border-slate-700/60 flex items-center justify-center gap-2"
                 >
                   <ArrowRightLeft className="w-4 h-4 text-emerald-400" />
@@ -885,7 +953,10 @@ export const FundsView: React.FC<FundsViewProps> = ({ store, onDepositCapital, o
         wallet={statementWallet || null}
         investor={statementInvestor || null}
         allTransactions={store.transactions}
+        investorsList={store.investors}
+        walletsList={allWallets}
         contracts={store.contracts}
+        onUpdateDeposit={onUpdateDeposit}
         store={store}
       />
 

@@ -6,9 +6,10 @@ import {
   inventoryItems,
   borrowers,
   investorContracts,
+  trashItems,
   systemSettings,
 } from '@/db/schema';
-import { eq, and, gte, lt } from 'drizzle-orm';
+import { eq, and, gte, lt, or } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -228,6 +229,126 @@ export async function POST(req: Request) {
     console.error('Error creating contract in Neon DB:', error);
     return NextResponse.json(
       { success: false, error: error.message || 'تعذر تسجيل عقد التقسيط' },
+      { status: 500 }
+    );
+  }
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { contractId, passcode, deletedBy = 'مدير النظام' } = body;
+
+    if (!contractId || !UUID_REGEX.test(String(contractId))) {
+      return NextResponse.json(
+        { success: false, error: 'معرف العقد مطلوب وصالح لإتمام الحذف' },
+        { status: 400 }
+      );
+    }
+
+    // 1. Verify passcode server-side against systemSettings
+    const inputPass = String(passcode || '').trim();
+    let adminPass = '2026';
+    let resetPass = '2026';
+    try {
+      const rows = await db
+        .select({ key: systemSettings.key, value: systemSettings.value })
+        .from(systemSettings)
+        .where(
+          or(
+            eq(systemSettings.key, 'admin_passcode'),
+            eq(systemSettings.key, 'reset_passcode')
+          )
+        );
+      const rowMap: Record<string, string> = {};
+      rows.forEach((r) => {
+        rowMap[r.key] = r.value;
+      });
+      adminPass = (rowMap['admin_passcode'] || '2026').trim();
+      resetPass = (rowMap['reset_passcode'] || adminPass).trim();
+    } catch {}
+
+    if (!inputPass || (inputPass !== adminPass && inputPass !== resetPass)) {
+      return NextResponse.json(
+        { success: false, error: 'كلمة مرور الحذف غير صحيحة. يرجى إدخال رمز الأمان المعتمد.' },
+        { status: 403 }
+      );
+    }
+
+    // 2. Fetch contract and its installment schedules
+    const [contract] = await db
+      .select()
+      .from(installmentContracts)
+      .where(eq(installmentContracts.id, contractId))
+      .limit(1);
+
+    if (!contract) {
+      return NextResponse.json(
+        { success: false, error: 'العقد غير موجود في قاعدة البيانات' },
+        { status: 404 }
+      );
+    }
+
+    const schedules = await db
+      .select()
+      .from(installmentSchedules)
+      .where(eq(installmentSchedules.contractId, contract.id));
+
+    // 3. Strict Guard: ONLY completed (100% paid off) contracts may be deleted here
+    const hasUnpaid = schedules.some((s) => s.status !== 'PAID');
+    const isSettled = !hasUnpaid && (contract.status === 'COMPLETED' || schedules.length > 0);
+    if (!isSettled) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'لا يمكن حذف عقد تقسيط نشط أو يحتوي على أقساط غير مسددة. يُسمح فقط بحذف العقود المكتملة السداد.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const [borrower] = await db
+      .select({ name: borrowers.name })
+      .from(borrowers)
+      .where(eq(borrowers.id, contract.borrowerId))
+      .limit(1);
+    const borrowerName = borrower?.name || 'عميل';
+
+    // 4. Atomic deletion of completed contract & schedules + soft-delete snapshot in trash
+    const trashId = `trash-contract-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    await db.transaction(async (tx) => {
+      await tx.insert(trashItems).values({
+        id: trashId,
+        entityType: 'CONTRACT',
+        entityId: contract.id,
+        title: `عقد تقسيط مكتمل #${contract.contractNumber}`,
+        subtitle: `عقد العميل: ${borrowerName} - الإجمالي: ${Math.round(parseFloat(contract.totalSalePriceIQD || '0')).toLocaleString('en-US')} د.ع (مسدد بالكامل)`,
+        category: 'عقود التقسيط',
+        amountIQD: contract.totalSalePriceIQD,
+        originalData: JSON.stringify({ contract, schedules }),
+        deletedBy: String(deletedBy || 'مدير النظام'),
+      });
+
+      await tx
+        .delete(installmentSchedules)
+        .where(eq(installmentSchedules.contractId, contract.id));
+
+      await tx
+        .delete(installmentContracts)
+        .where(eq(installmentContracts.id, contract.id));
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `تم حذف العقد المكتمل #${contract.contractNumber} للعميل "${borrowerName}" ونقله لسلة المهملات بنجاح`,
+    });
+  } catch (error: unknown) {
+    console.error('Error deleting completed contract in Neon DB:', error);
+    const message = error instanceof Error ? error.message : 'تعذر حذف العقد المكتمل';
+    return NextResponse.json(
+      { success: false, error: message },
       { status: 500 }
     );
   }

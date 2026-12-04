@@ -23,7 +23,7 @@ export interface Investor {
   walletId: string;
   contract: InvestorContract;
   totalCapitalDeposited: number; // د.ع
-  activeInvestmentsAmount: number; // د.ع في المخزن والقروض
+  activeInvestmentsAmount: number; // د.ع في المخزن وعقود التقسيط
   availableLiquidity: number; // د.ع السيولة النقدية في صندوق المستثمر
   totalProfitsEarned: number; // د.ع
   totalLossesIncurred: number; // د.ع
@@ -42,7 +42,7 @@ export interface Wallet {
   ownerName: string;
   balance: number; // د.ع - السيولة النقدية المتاحة
   totalAssetsValuation: number; // قيمة البضائع الممولة القائمة
-  totalDebtsValuation: number; // قيمة القروض القائمة للعملاء
+  totalDebtsValuation: number; // قيمة ذمم التقسيط القائمة للزبائن
   currency: 'IQD';
   updatedAt: string;
 }
@@ -272,8 +272,12 @@ export interface InvestorLiabilitiesAudit {
   canDelete: boolean;
   reasons: string[];
   activeContractsCount: number;
+  completedContractsCount: number;
   totalContractsCount: number;
   remainingContractsDebtIQD: number;
+  activeDirectDebtsCount: number;
+  completedDirectDebtsCount: number;
+  relatedTransactionsCount: number;
   walletBalanceIQD: number;
   inventoryItemsCount: number;
   totalInventoryUnits: number;

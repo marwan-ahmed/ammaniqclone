@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
 import { resolveCompanyReportProfile } from '@/utils/printReportHeader';
-import { InstallmentContract, InstallmentScheduleItem } from '@/types/finance';
+import { Borrower, InstallmentContract, InstallmentScheduleItem } from '@/types/finance';
 import { formatNumber, formatDate } from '@/utils/formatters';
 
 // Helper Tafqeet Function (Arabic Numbers-to-Words for IQD)
@@ -48,6 +48,7 @@ export function tafqeetIQD(n: number): string {
   if (n >= 1000) {
     const thousands = Math.floor(n / 1000);
     n %= 1000;
+    if (words.length > 0) words += 'و';
     if (thousands === 1) words += 'ألف ';
     else if (thousands === 2) words += 'ألفان ';
     else if (thousands >= 3 && thousands <= 10) words += ones[thousands] + ' آلاف ';
@@ -234,12 +235,102 @@ export function getReceiptNumber(
   return '1';
 }
 
+// Helper to calculate the 4 sequential promissory note numbers for a contract (e.g. Contract 1 -> [1, 2, 3, 4], Contract 2 -> [5, 6, 7, 8])
+export function getPromissoryNoteNumbers(
+  c: InstallmentContract,
+  store?: SimulationStore
+): [number, number, number, number] {
+  if (store && Array.isArray(store.contracts) && store.contracts.length > 0) {
+    const sorted = [...store.contracts].sort((a, b) => {
+      const numA = parseInt(getContractNumber(a), 10) || 0;
+      const numB = parseInt(getContractNumber(b), 10) || 0;
+      if (numA !== numB) return numA - numB;
+      const dateA = a.startDate || a.createdAt || '';
+      const dateB = b.startDate || b.createdAt || '';
+      return dateA.localeCompare(dateB);
+    });
+
+    const index = sorted.findIndex((item) => item.id === c.id);
+    if (index !== -1) {
+      const start = index * 4 + 1;
+      return [start, start + 1, start + 2, start + 3];
+    }
+  }
+
+  const cNum = parseInt(getContractNumber(c), 10);
+  const safeNum = !isNaN(cNum) && cNum > 0 ? cNum : 1;
+  const start = (safeNum - 1) * 4 + 1;
+  return [start, start + 1, start + 2, start + 3];
+}
+
+// Helper Tafqeet function specifically for the official Promissory Note (فقط [المبلغ بالكلمات] دينار عراقي لا غير)
+export function formatPromissoryTafqeet(amount: number): string {
+  const num = Math.round(Number(amount) || 0);
+  if (num === 0) return 'فقط صفر دينار عراقي لا غير';
+
+  const base = tafqeetIQD(num);
+  let wordsOnly = base
+    .replace(/دينار فقط لاغيرها/g, '')
+    .replace(/فقط لاغيرها/g, '')
+    .replace(/دينار عراقي لا غير/g, '')
+    .replace(/دينار عراقي لاغير/g, '')
+    .replace(/دينار عراقي/g, '')
+    .replace(/دينار/g, '')
+    .replace(/فقط/g, '')
+    .replace(/ألفاً/g, 'ألف')
+    .trim();
+
+  // Ensure standard Arabic conjunction 'و' between millions and subsequent denominations
+  wordsOnly = wordsOnly.replace(/(مليون|مليونان|ملايين)\s+([^و\s])/g, '$1 و$2');
+
+  return `فقط ${wordsOnly} دينار عراقي لا غير`;
+}
+
+export interface PromissoryParty {
+  role: 'BORROWER' | 'GUARANTOR';
+  roleLabel: 'الزبون' | 'الكفيل';
+  name: string;
+  address: string;
+  nationalId: string;
+}
+
+// Copies 1 & 2 (indices 0, 1): Between Customer (الزبون) and Aman Office
+// Copies 3 & 4 (indices 2, 3): Between Guarantor (الكفيل) and Aman Office
+export function resolvePromissoryParty(
+  copyIndex: number,
+  c: Pick<InstallmentContract, 'borrowerName'>,
+  borrower?: Pick<Borrower, 'city' | 'address' | 'nationalId' | 'guarantors'>
+): PromissoryParty {
+  if (copyIndex >= 2) {
+    const guarantor = borrower?.guarantors?.[0];
+    return {
+      role: 'GUARANTOR',
+      roleLabel: 'الكفيل',
+      name: (guarantor?.name || '').trim(),
+      address: (guarantor?.address || '').trim(),
+      nationalId: (guarantor?.nationalId || '').trim()
+    };
+  }
+
+  const city = (borrower?.city || 'سامراء').trim();
+  const rawAddr = (borrower?.address || '').replace(/\s*-\s*$/, '').trim();
+  const address = !rawAddr ? city : rawAddr.startsWith(city) ? rawAddr : `${city} - ${rawAddr}`;
+
+  return {
+    role: 'BORROWER',
+    roleLabel: 'الزبون',
+    name: (c.borrowerName || '').trim(),
+    address,
+    nationalId: (borrower?.nationalId || '').trim()
+  };
+}
+
 interface ContractDocumentHubModalProps {
   contract: InstallmentContract;
   store: SimulationStore;
   onClose: () => void;
   onPaySchedule?: (contractId: string, scheduleId: string) => void;
-  initialTab?: 'INVOICE' | 'CONTRACT' | 'SCHEDULE';
+  initialTab?: 'INVOICE' | 'CONTRACT' | 'SCHEDULE' | 'PROMISSORY';
 }
 
 export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> = ({
@@ -250,8 +341,9 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
   initialTab = 'INVOICE'
 }) => {
   const profile = resolveCompanyReportProfile(store.companyProfile);
-  const [activeDocTab, setActiveDocTab] = useState<'INVOICE' | 'CONTRACT' | 'SCHEDULE'>(initialTab);
+  const [activeDocTab, setActiveDocTab] = useState<'INVOICE' | 'CONTRACT' | 'SCHEDULE' | 'PROMISSORY'>(initialTab);
   const [invoiceScreenMode, setInvoiceScreenMode] = useState<'DUAL_A5' | 'SINGLE_A5'>('DUAL_A5');
+  const [promissoryCopyIndex, setPromissoryCopyIndex] = useState<'ALL' | 1 | 2 | 3 | 4>('ALL');
   const [notification, setNotification] = useState<string | null>(null);
 
   const showNotification = (msg: string) => {
@@ -277,6 +369,8 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
 
   const totalPaid = c.schedules.filter((s) => s.status === 'PAID').reduce((sum, s) => sum + s.amountIQD, 0) + c.downPaymentIQD;
   const totalRemaining = c.totalSalePriceIQD - totalPaid;
+  const debtAmount = c.financedAmountIQD > 0 ? c.financedAmountIQD : c.totalSalePriceIQD;
+  const promissoryNumbers = getPromissoryNoteNumbers(c, store);
 
   // Ultra-Reliable Isolated Iframe Print Method (100% White, Zero Dark Bleed, Populated Content)
   const handlePrint = () => {
@@ -317,7 +411,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="utf-8" />
-        <title>${activeDocTab === 'INVOICE' ? 'فاتورة بيع رسمية' : activeDocTab === 'CONTRACT' ? 'عقد بيع - امان للتجارة والبيع بالتقسيط' : 'جدول الأقساط'}</title>
+        <title>${activeDocTab === 'INVOICE' ? 'فاتورة بيع رسمية' : activeDocTab === 'CONTRACT' ? 'عقد بيع - امان للتجارة والبيع بالتقسيط' : activeDocTab === 'PROMISSORY' ? `كمبيالة رسمية - ${c.borrowerName}` : 'جدول الأقساط'}</title>
         <style>
           @page {
             size: A4 ${orientation};
@@ -372,6 +466,70 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
             background: #ffffff;
             page-break-inside: avoid;
             break-inside: avoid;
+          }
+          .promissory-a4-sheet {
+            width: 100%;
+            max-width: 195mm;
+            margin: 0 auto;
+            border: 4px double #000;
+            outline: 1.5px solid #000;
+            outline-offset: 3px;
+            border-radius: 4px;
+            padding: 24px 28px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            box-sizing: border-box;
+            background: #ffffff;
+            page-break-inside: avoid;
+            break-inside: avoid;
+            page-break-after: always;
+            break-after: page;
+          }
+          .promissory-a4-sheet:last-child {
+            page-break-after: auto;
+            break-after: auto;
+          }
+          .promissory-witness-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            border: 1px solid #000;
+            border-radius: 4px;
+            background: #ffffff;
+          }
+          .promissory-witness-box {
+            min-height: 155px;
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+          }
+          .promissory-witness-box:first-child {
+            border-left: 1px solid #000;
+          }
+          .promissory-witness-title {
+            font-weight: 900;
+            font-size: 12px;
+            text-align: center;
+            color: #000000;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #000;
+          }
+          .divide-y > * + * { border-top: 1px solid #000; }
+          .flex-1 { flex: 1 1 0%; }
+          .min-w-0 { min-width: 0; }
+          .shrink-0 { flex-shrink: 0; }
+          .overflow-hidden { overflow: hidden; }
+          .mr-1\\.5 { margin-right: 6px; }
+          .mt-6 { margin-top: 22px; }
+          .py-3 { padding-top: 10px; padding-bottom: 10px; }
+          .py-4 { padding-top: 14px; padding-bottom: 14px; }
+          .border-l { border-left: 1px solid #000; }
+          .no-print {
+            display: none !important;
+          }
+          .page-break {
+            page-break-after: always;
+            break-after: page;
           }
           .contract-clauses {
             font-size: 11.5px;
@@ -719,12 +877,93 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           <li>أي مصروفات ورسوم وأتعاب المحامي في حال اقام الطرف الاول دعوة قضائية على الطرف الثاني عند النكول في هذا العقد او عدم سداد الاقساط المترتبة على هذا العقد يكون الطرف الثاني ملزم بدفعها عند اثبات احقية الطرف الاول امام المحكمة.</li>
           <li>يحرر عقد البيع هذا من ثلاث نسخ بيد كل طرف نسخة للعمل بها وقت اللزوم.</li>
         </ol>
-        <p style="text-align: center; font-size: 10px; margin-top: 16px;">صلاح الدين - سامراء – الضباط / موبايل (          ) - (          )</p>
+        <p style="text-align: center; font-size: 10px; margin-top: 16px;">صلاح الدين - سامراء – الضباط / موبايل (07707955669) - (07802424099)</p>
       </body>
       </html>
     `;
     downloadFile(htmlTable, `عقد_بيع_${getContractNumber(c)}_${c.borrowerName}.xlsx`, 'application/vnd.ms-excel;charset=utf-8');
     showNotification('تم تصدير عقد البيع بصيغة Excel بنجاح');
+  };
+
+  // Export Promissory Notes to XLSX
+  const exportPromissoryXLSX = () => {
+    const htmlTable = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta http-equiv="content-type" content="text/plain; charset=UTF-8"/>
+        <style>
+          body { font-family: Tahoma, Arial, sans-serif; direction: rtl; text-align: right; }
+          table { border-collapse: collapse; width: 100%; text-align: right; }
+          th, td { border: 1px solid #000; padding: 6px 10px; font-size: 11px; }
+          th { background-color: #f3f4f6; color: #000; font-weight: bold; width: 20%; }
+        </style>
+      </head>
+      <body>
+        <div style="text-align: center; margin-bottom: 12px;">
+          <p style="font-size: 12px; margin: 0;">بسم الله الرحمن الرحيم</p>
+          <h2 style="margin: 4px 0;">${profile.companyName || 'مكتب أمان للتقسيط'}</h2>
+          <h3 style="margin: 4px 0;">سجل الكمبيالات الرسمية (4 نسخ)</h3>
+          <p style="margin: 2px 0; font-weight: bold;">رقم العقد: ${getContractNumber(c)} - اسم المدين: ${c.borrowerName}</p>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>ت</th>
+              <th>الكمبيالة</th>
+              <th>الطرف (الصفة)</th>
+              <th>العدد</th>
+              <th>اسم المدين</th>
+              <th>المبلغ (د.ع)</th>
+              <th>التفقيط</th>
+              <th>تاريخ التحرير</th>
+              <th>تاريخ الاستحقاق</th>
+              <th>المستفيد</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${promissoryNumbers.map((num, idx) => {
+              const party = resolvePromissoryParty(idx, c, borrower);
+              return `
+              <tr>
+                <td>${idx + 1}</td>
+                <td>الكمبيالة ${idx + 1}</td>
+                <td>${party.roleLabel}</td>
+                <td>${num}</td>
+                <td>${party.name || 'غير مسجل'}</td>
+                <td>${formatNumber(debtAmount)}</td>
+                <td>${formatPromissoryTafqeet(debtAmount)}</td>
+                <td>${c.startDate || ''}</td>
+                <td>حين الطلب</td>
+                <td>${profile.companyName || 'مكتب أمان للتقسيط'}</td>
+              </tr>
+            `;
+            }).join('')}
+          </tbody>
+        </table>
+      </body>
+      </html>
+    `;
+    downloadFile(htmlTable, `كمبيالات_${getContractNumber(c)}_${c.borrowerName}.xlsx`, 'application/vnd.ms-excel;charset=utf-8');
+    showNotification('تم تصدير سجل الكمبيالات بصيغة Excel بنجاح');
+  };
+
+  // Export Promissory Notes to CSV
+  const exportPromissoryCSV = () => {
+    let csvContent = '\uFEFF';
+    csvContent += `${profile.companyName || 'مكتب أمان للتقسيط'} - سجل الكمبيالات الرسمية (4 كمبيالات: 2 للزبون + 2 للكفيل)\n`;
+    csvContent += `رقم العقد,${getContractNumber(c)}\n`;
+    csvContent += `اسم الزبون,${c.borrowerName}\n`;
+    csvContent += `اسم الكفيل,${guarantor?.name || 'غير مسجل'}\n`;
+    csvContent += `العنوان,${formattedBorrowerAddress}\n`;
+    csvContent += `المبلغ بالدينار,${debtAmount}\n`;
+    csvContent += `المبلغ كتابة,${formatPromissoryTafqeet(debtAmount)}\n\n`;
+    csvContent += `ت,الكمبيالة,الصفة,العدد,اسم المدين,المبلغ,تاريخ التحرير,تاريخ الاستحقاق,المستفيد\n`;
+    promissoryNumbers.forEach((num, idx) => {
+      const party = resolvePromissoryParty(idx, c, borrower);
+      csvContent += `${idx + 1},الكمبيالة ${idx + 1},${party.roleLabel},${num},${party.name || 'غير مسجل'},${debtAmount},${c.startDate || ''},حين الطلب,${profile.companyName || 'مكتب أمان للتقسيط'}\n`;
+    });
+    downloadFile(csvContent, `كمبيالات_${getContractNumber(c)}_${c.borrowerName}.csv`, 'text/csv;charset=utf-8;');
+    showNotification('تم تصدير سجل الكمبيالات بصيغة CSV بنجاح');
   };
 
   // Export Schedule to XLSX
@@ -818,7 +1057,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
   })();
 
   // Render a Single A5 Sales Invoice Voucher (Unified Screen Preview & Print PDF)
-  const renderA5InvoiceVoucher = (badgeText: string) => {
+  const renderA5InvoiceVoucher = () => {
     const companyMetaParts = [
       profile.companyAddress,
       profile.companyPhone ? `هاتف: ${profile.companyPhone}` : ''
@@ -839,9 +1078,8 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           </div>
 
           <div className="invoice-header-center text-center">
-            <div className="invoice-badge-box inline-block border border-black px-3 py-1 rounded bg-white">
-              <span className="invoice-badge-title text-[10px] font-black text-black block">{badgeText}</span>
-              <span className="invoice-badge-sub text-[8.5px] text-gray-700 font-bold block">فاتورة بيع بالتقسيط</span>
+            <div className="invoice-badge-box inline-block border border-black px-3 py-1.5 rounded bg-white">
+              <span className="invoice-badge-title text-[11px] font-black text-black block">فاتورة بيع بالتقسيط</span>
             </div>
           </div>
 
@@ -939,6 +1177,160 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           <div className="invoice-sig-col flex flex-col items-center">
             <span className="text-black">الادارة</span>
             <div className="invoice-sig-line w-40 border-b border-dashed border-gray-500 mt-5" />
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Render a Single Official Promissory Note (A4 Portrait - Iraqi Legal Standard matching Word Doc)
+  // Copies 1 & 2 (copyIndex 0, 1): Between Customer (الزبون) and Aman Office
+  // Copies 3 & 4 (copyIndex 2, 3): Between Guarantor (الكفيل) and Aman Office
+  const renderPromissoryNote = (copyNum: number, copyIndex: number) => {
+    const officeName = profile.companyName || 'مكتب أمان للتقسيط';
+    const party = resolvePromissoryParty(copyIndex, c, borrower);
+
+    return (
+      <div
+        key={`promissory-sheet-${copyNum}`}
+        dir="rtl"
+        className="promissory-a4-sheet w-full max-w-[195mm] mx-auto border-[4px] border-double border-black rounded p-7 sm:p-8 flex flex-col justify-start text-black bg-white shadow-none text-right font-sans my-4 print:my-0 print:border-black"
+        style={{
+          outline: '1.5px solid #000',
+          outlineOffset: '3px'
+        }}
+      >
+        {/* Top Header */}
+        <div className="text-center space-y-1.5 pb-2">
+          <p className="text-[13px] font-bold text-gray-900 font-serif">بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ</p>
+          <div className="inline-block">
+            <h1 className="text-2xl font-black tracking-widest text-black px-8 py-0.5 border-b-2 border-black inline-block">
+              كمبيالة
+            </h1>
+          </div>
+        </div>
+
+        {/* Main Boxed Content (Verbatim docx tbl2) */}
+        <div className="border border-black rounded text-[12px] leading-relaxed divide-y divide-black mt-2">
+          {/* Row 0: Serial Number & Date */}
+          <div className="flex items-center justify-between px-5 py-3 bg-gray-50/50 print:bg-transparent">
+            <div className="font-extrabold text-[13px]">
+              العدد / <span className="font-mono text-base font-black px-2">{copyNum}</span>
+            </div>
+            <div className="font-bold text-[12px]">
+              التاريخ: &nbsp;&nbsp;<span className="font-mono">{c.startDate || '       /       /  202'}</span>
+            </div>
+          </div>
+
+          {/* Row 1: Issue Date & Due Date */}
+          <div className="flex items-center justify-between px-5 py-3 font-bold text-[12px]">
+            <div>
+              في &nbsp;&nbsp;<span className="font-mono">{c.startDate || '       /          /  202'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span>تاريخ الاستحقاق /</span>
+              <span className="font-black text-[12.5px]">حين الطلب</span>
+            </div>
+          </div>
+
+          {/* Row 2: Debt Body & Verbatim Legal Pledge */}
+          <div className="px-6 py-4 space-y-3 text-justify text-[12px] leading-loose">
+            <div className="font-extrabold text-[12.5px] border-b border-dashed border-gray-400 pb-2">
+              <span className="underline underline-offset-4 decoration-1">{formatPromissoryTafqeet(debtAmount)}</span>
+            </div>
+
+            <p className="leading-loose">
+              أني{' '}
+              {party.name ? (
+                <strong className="font-black text-black px-1">{party.name}</strong>
+              ) : (
+                <span className="text-gray-400 px-1">........................................</span>
+              )}{' '}
+              عندي بموجب هذه الكمبيالة وغب مرور <strong className="font-bold">حين الطلب</strong> من تاريخه أعلاه
+              ملزم أن ادفع نقداً في سامراء لأمر <strong className="font-black text-black px-1 underline underline-offset-4">{officeName}</strong> المبلغ المرقم اعلاه فقط.
+              &nbsp;<strong className="font-mono font-black text-black px-1">({formatNumber(debtAmount)})</strong> دينار عراقي
+              لاغير والعوض وصلني عن قيمة قرضة حسنة التي استلمتها وقبلتها عن كل عيب فيها بالتمام
+            </p>
+          </div>
+
+          {/* Row 3: Debtor Acceptance and Identity */}
+          <div className="px-6 py-4 space-y-3 text-[12px]">
+            <p className="font-black text-[12.5px] underline underline-offset-4 mb-1">عن إقرار وقبول المدين</p>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <div className="flex items-center min-w-0">
+                <span className="font-bold min-w-[140px] shrink-0">الاســـــــــــــــــــــم :</span>
+                {party.name ? (
+                  <span className="font-extrabold text-black">{party.name}</span>
+                ) : (
+                  <span className="flex-1 overflow-hidden whitespace-nowrap text-gray-400 select-none tracking-wider">
+                    ........................................................................................................................
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center min-w-0">
+                <span className="font-bold min-w-[140px] shrink-0">العنــــــــــــــــــوان :</span>
+                {party.address ? (
+                  <span>{party.address}</span>
+                ) : (
+                  <span className="flex-1 overflow-hidden whitespace-nowrap text-gray-400 select-none tracking-wider">
+                    ........................................................................................................................
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center min-w-0">
+                <span className="font-bold min-w-[140px] shrink-0">رقم البطاقة الوطنية :</span>
+                {party.nationalId ? (
+                  <span className="font-mono font-bold text-black">{party.nationalId}</span>
+                ) : (
+                  <span className="flex-1 overflow-hidden whitespace-nowrap text-gray-400 select-none tracking-wider">
+                    ........................................................................................................................
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-4 pt-1">
+                <div className="flex items-center min-w-0">
+                  <span className="font-bold shrink-0">تاريخ البطاقة الوطنية :</span>
+                  <span className="flex-1 overflow-hidden whitespace-nowrap text-gray-400 mr-1.5 select-none tracking-wider">
+                    ................................................................................
+                  </span>
+                </div>
+                <div className="flex items-center min-w-0 pr-2">
+                  <span className="font-bold shrink-0">التوقيع والبصمة:</span>
+                  <span className="flex-1 overflow-hidden whitespace-nowrap text-gray-400 mr-1.5 select-none tracking-wider">
+                    ................................................................................
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 4: Witness Attestation Preamble */}
+          <div className="px-5 py-3 text-[11.5px] font-bold text-gray-800 bg-gray-50/50 print:bg-transparent text-center">
+            نحن الموقعين ادناه نشهد على صحة ماجاء في مندرجات الكمبيالة أعلاه ............
+          </div>
+        </div>
+
+        {/* Lower Witnesses Section (Verbatim docx tbl5 - Only "الشاهد", blank for handwriting per Iraqi law) */}
+        <div className="mt-6 space-y-2.5">
+          <h3 className="text-center font-black text-sm text-black underline underline-offset-4">
+            كمبيالة
+          </h3>
+
+          <div className="promissory-witness-grid grid grid-cols-2 border border-black rounded bg-white">
+            {/* Witness 1 */}
+            <div className="promissory-witness-box min-h-[155px] p-3 border-l border-black flex flex-col">
+              <p className="promissory-witness-title font-black text-xs text-center text-black border-b border-black pb-1.5">
+                الشاهد
+              </p>
+            </div>
+
+            {/* Witness 2 */}
+            <div className="promissory-witness-box min-h-[155px] p-3 flex flex-col">
+              <p className="promissory-witness-title font-black text-xs text-center text-black border-b border-black pb-1.5">
+                الشاهد
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -1099,6 +1491,18 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
             </button>
 
             <button
+              onClick={() => setActiveDocTab('PROMISSORY')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeDocTab === 'PROMISSORY'
+                  ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/15 font-black'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>الكمبيالة (4 نسخ A4)</span>
+            </button>
+
+            <button
               onClick={() => setActiveDocTab('SCHEDULE')}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 activeDocTab === 'SCHEDULE'
@@ -1127,6 +1531,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
               onClick={() => {
                 if (activeDocTab === 'INVOICE') exportInvoiceXLSX();
                 else if (activeDocTab === 'CONTRACT') exportContractXLSX();
+                else if (activeDocTab === 'PROMISSORY') exportPromissoryXLSX();
                 else exportScheduleXLSX();
               }}
               className="px-3 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
@@ -1141,6 +1546,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
               onClick={() => {
                 if (activeDocTab === 'INVOICE') exportInvoiceCSV();
                 else if (activeDocTab === 'CONTRACT') exportContractXLSX();
+                else if (activeDocTab === 'PROMISSORY') exportPromissoryCSV();
                 else exportScheduleCSV();
               }}
               className="px-3 py-2 rounded-xl bg-purple-500 hover:bg-purple-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
@@ -1165,7 +1571,7 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           <div className="bg-slate-950/60 px-6 py-2 border-b border-slate-800 flex items-center justify-between text-xs text-slate-400 no-print">
             <div className="flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-              <span>تخطيط الطباعة الرسمي: <strong className="text-slate-200">نسختين A5 في ورقة A4 واحدة (نسخة الزبون + خط القص + نسخة الإدارة)</strong></span>
+              <span>تخطيط الطباعة الرسمي: <strong className="text-slate-200">نسختين A5 في ورقة A4 واحدة</strong></span>
             </div>
             <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
               <button
@@ -1192,6 +1598,46 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           </div>
         )}
 
+        {/* View Mode Bar for Promissory Notes (All 4 Copies vs Individual Copy 1, 2, 3, 4) */}
+        {activeDocTab === 'PROMISSORY' && (
+          <div className="bg-slate-950/60 px-6 py-2 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 no-print">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <span>
+                الكمبيالات القانونية:{' '}
+                <strong className="text-slate-200">
+                  2 للزبون ({c.borrowerName}) + 2 للكفيل ({guarantor?.name || 'غير مسجل'}) — الأعداد [{promissoryNumbers.join('، ')}]
+                </strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+              <button
+                onClick={() => setPromissoryCopyIndex('ALL')}
+                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all cursor-pointer ${
+                  promissoryCopyIndex === 'ALL'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                عرض كافة الأعداد (4 صفحات A4)
+              </button>
+              {promissoryNumbers.map((num, idx) => (
+                <button
+                  key={`btn-copy-${idx}`}
+                  onClick={() => setPromissoryCopyIndex((idx + 1) as 1 | 2 | 3 | 4)}
+                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all cursor-pointer ${
+                    promissoryCopyIndex === idx + 1
+                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  العدد: {num} ({idx < 2 ? 'الزبون' : 'الكفيل'})
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ========================================================================= */}
         {/* PRINTABLE DOCUMENT CORE */}
         {/* ========================================================================= */}
@@ -1199,17 +1645,17 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
           {/* TAB 1: OFFICIAL SALES INVOICE (2x A5 in 1x A4 Page) */}
           {activeDocTab === 'INVOICE' && (
             <div className="w-full max-w-[196mm] mx-auto bg-white text-black print-a4-dual-a5-sheet">
-              {/* TOP VOUCHER: Customer Copy (نسخة الزبون) */}
-              {renderA5InvoiceVoucher('نسخة الزبون (أصلية)')}
+              {/* TOP VOUCHER */}
+              {renderA5InvoiceVoucher()}
 
               {/* Clean Subtle Dashed Cut Divider (No extra text) */}
               {(invoiceScreenMode === 'DUAL_A5' || typeof window !== 'undefined') && (
                 <div className="invoice-cut-divider border-t border-dashed border-gray-400 my-3" />
               )}
 
-              {/* BOTTOM VOUCHER: Company Copy (نسخة الإدارة) */}
+              {/* BOTTOM VOUCHER */}
               {(invoiceScreenMode === 'DUAL_A5' || typeof window !== 'undefined') && (
-                renderA5InvoiceVoucher('نسخة الإدارة (سند حفظ)')
+                renderA5InvoiceVoucher()
               )}
             </div>
           )}
@@ -1328,13 +1774,39 @@ export const ContractDocumentHubModal: React.FC<ContractDocumentHubModalProps> =
               </div>
 
               {/* Official Office Footer (Word Document Footer) */}
-              <div className="border-t border-black pt-2.5 text-center text-[10.5px] font-bold text-gray-800 font-mono">
-                صلاح الدين - سامراء – الضباط / موبايل (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;) - (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;)
+              <div className="border-t border-black pt-2.5 text-center text-[11px] font-bold text-gray-800">
+                صلاح الدين - سامراء – الضباط / موبايل{' '}
+                <span dir="ltr" className="font-mono font-extrabold text-black inline-block">(07707955669)</span>
+                {' - '}
+                <span dir="ltr" className="font-mono font-extrabold text-black inline-block">(07802424099)</span>
               </div>
             </div>
           )}
 
-          {/* TAB 3: OFFICIAL INSTALLMENT SCHEDULE (A4 Landscape) */}
+          {/* TAB 3: OFFICIAL PROMISSORY NOTE (4 COPIES A4 PORTRAIT) */}
+          {activeDocTab === 'PROMISSORY' && (
+            <div className="w-full max-w-[196mm] mx-auto bg-white text-black">
+              {promissoryCopyIndex === 'ALL' ? (
+                promissoryNumbers.map((num, idx) => (
+                  <React.Fragment key={`promissory-wrapper-${num}`}>
+                    {renderPromissoryNote(num, idx)}
+                    {idx < promissoryNumbers.length - 1 && (
+                      <div className="no-print my-6 border-t border-dashed border-slate-300 text-center text-[11px] text-slate-400 py-2">
+                        --- نهاية صفحة الكمبيالة (العدد: {num} - {idx < 2 ? 'الزبون' : 'الكفيل'}) وبداية الكمبيالة التالية ---
+                      </div>
+                    )}
+                  </React.Fragment>
+                ))
+              ) : (
+                renderPromissoryNote(
+                  promissoryNumbers[promissoryCopyIndex - 1],
+                  promissoryCopyIndex - 1
+                )
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: OFFICIAL INSTALLMENT SCHEDULE (A4 Landscape) */}
           {activeDocTab === 'SCHEDULE' && (
             <div className="w-full max-w-[285mm] mx-auto space-y-3 text-[11px] leading-tight text-black bg-white">
               {/* Header Row */}

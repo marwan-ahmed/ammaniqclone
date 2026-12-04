@@ -5,7 +5,12 @@ import { SimulationStore } from '../services/simulation';
 
 describe('Database Reset Security & Passcode Engine', () => {
   it('rejects database reset call with missing body or empty passcode with HTTP 403 Forbidden', async () => {
-    const response = await POST();
+    const emptyRequest = new Request('http://localhost/api/database/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const response = await POST(emptyRequest);
     assert.strictEqual(response.status, 403, 'Should respond with 403 Forbidden');
 
     const data = await response.json();
