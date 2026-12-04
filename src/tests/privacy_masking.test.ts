@@ -1,5 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
 import {
   DEFAULT_PRIVACY_PASSCODE,
   DEFAULT_AUTO_HIDE_SECONDS,
@@ -216,6 +219,71 @@ describe('Granular Item-Level Privacy & Masking Engine Tests', () => {
     assert.strictEqual(getDisplayValue('علي حسين محمد', true), 'علي حسين محمد');
     assert.strictEqual(getDisplayValue(null, true), '—');
     assert.strictEqual(getDisplayValue(undefined, false), '••••••••');
+  });
+
+  test('No <button> or <PrivacyMaskedAmount> is nested inside another <button> across TSX files', () => {
+    const srcDir = path.join(process.cwd(), 'src');
+    const tsxFiles: string[] = [];
+
+    function walk(dir: string) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+        } else if (entry.name.endsWith('.tsx')) {
+          tsxFiles.push(fullPath);
+        }
+      }
+    }
+
+    walk(srcDir);
+
+    const violations: string[] = [];
+
+    for (const filePath of tsxFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const sourceFile = ts.createSourceFile(
+        filePath,
+        content,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX
+      );
+
+      const visit = (node: ts.Node, insideButton: boolean) => {
+        if (ts.isJsxElement(node)) {
+          const tagName = node.openingElement.tagName.getText(sourceFile);
+          if (insideButton && (tagName === 'button' || tagName === 'PrivacyMaskedAmount')) {
+            const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+            violations.push(`${path.relative(process.cwd(), filePath)}:${line + 1} (<${tagName}> inside <button>)`);
+          }
+          const nextInsideButton = insideButton || tagName === 'button';
+          node.children.forEach((child) => visit(child, nextInsideButton));
+          return;
+        }
+
+        if (ts.isJsxSelfClosingElement(node)) {
+          const tagName = node.tagName.getText(sourceFile);
+          if (insideButton && (tagName === 'button' || tagName === 'PrivacyMaskedAmount')) {
+            const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+            violations.push(`${path.relative(process.cwd(), filePath)}:${line + 1} (<${tagName} /> inside <button>)`);
+          }
+        }
+
+        ts.forEachChild(node, (child) => visit(child, insideButton));
+      };
+
+      visit(sourceFile, false);
+    }
+
+    assert.deepStrictEqual(violations, []);
+
+    // Verify PrivacyMaskedAmount eye button stays interactive over stretched overlay buttons
+    const privacyAmountSrc = fs.readFileSync(
+      path.join(srcDir, 'components/common/PrivacyMaskedAmount.tsx'),
+      'utf8'
+    );
+    assert.ok(privacyAmountSrc.includes('pointer-events-auto'));
   });
 });
 

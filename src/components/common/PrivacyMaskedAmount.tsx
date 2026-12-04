@@ -109,7 +109,8 @@ export const PrivacyMaskedAmount: React.FC<PrivacyMaskedAmountProps> = ({
       <button
         type="button"
         onClick={handleToggle}
-        className={`p-0.5 rounded transition-colors cursor-pointer shrink-0 ${
+        aria-label={unlocked ? 'قفل الرقم' : 'إظهار الرقم'}
+        className={`pointer-events-auto p-0.5 rounded transition-colors cursor-pointer shrink-0 ${
           unlocked
             ? 'text-emerald-400 hover:text-rose-400'
             : 'text-slate-500 hover:text-amber-400'

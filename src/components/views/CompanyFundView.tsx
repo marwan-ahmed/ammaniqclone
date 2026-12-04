@@ -553,129 +553,154 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
       {/* 5 Interactive Hero KPI Cards (click any card to filter/switch ledger view) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {/* Card 1: Available Liquidity */}
-        <button
-          type="button"
-          onClick={() => selectLedgerFilter('ALL')}
-          className={`text-right p-5 rounded-3xl bg-gradient-to-br from-emerald-950/60 via-slate-900 to-slate-900 shadow-xl space-y-2 transition-all hover:-translate-y-0.5 cursor-pointer ${
+        <div
+          className={`relative isolate flex flex-col gap-2 text-right p-5 rounded-3xl bg-gradient-to-br from-emerald-950/60 via-slate-900 to-slate-900 shadow-xl transition-all hover:-translate-y-0.5 cursor-pointer ${
             activeSection === 'LEDGER' && txTypeFilter === 'ALL'
               ? 'border-2 border-emerald-400 ring-2 ring-emerald-500/20'
               : 'border border-emerald-500/30 hover:border-emerald-400/70'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => selectLedgerFilter('ALL')}
+            aria-label="عرض كافة حركات السيولة النقدية الحالية"
+            aria-pressed={activeSection === 'LEDGER' && txTypeFilter === 'ALL'}
+            className="absolute inset-0 rounded-3xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          />
+          <div className="relative flex items-center justify-between pointer-events-none">
             <span className="text-xs font-bold text-emerald-400">السيولة النقدية الحالية</span>
             <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
               <Wallet className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-white font-mono tracking-tight">
+          <div className="relative z-10 text-xl sm:text-2xl font-black text-white font-mono tracking-tight pointer-events-none">
             <PrivacyMaskedAmount id="comp-fund-current-balance" value={metrics.currentBalance} label="السيولة النقدية الحالية بالخزينة" size="md" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 pointer-events-none">
             <span>كافة الحركات ({txTypeCounts.ALL})</span>
             <span className="text-emerald-400 font-bold">100% سيولة</span>
           </div>
-        </button>
+        </div>
 
         {/* Card 2: Total Withdrawn */}
-        <button
-          type="button"
-          onClick={() => selectLedgerFilter('WITHDRAWAL')}
-          className={`text-right p-5 rounded-3xl bg-slate-900 shadow-xl space-y-2 transition-all hover:-translate-y-0.5 cursor-pointer ${
+        <div
+          className={`relative isolate flex flex-col gap-2 text-right p-5 rounded-3xl bg-slate-900 shadow-xl transition-all hover:-translate-y-0.5 cursor-pointer ${
             activeSection === 'LEDGER' && txTypeFilter === 'WITHDRAWAL'
               ? 'border-2 border-amber-400 ring-2 ring-amber-500/20'
               : 'border border-amber-500/30 hover:border-amber-400/70'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => selectLedgerFilter('WITHDRAWAL')}
+            aria-label="تصفية سندات المسحوبات النقدية"
+            aria-pressed={activeSection === 'LEDGER' && txTypeFilter === 'WITHDRAWAL'}
+            className="absolute inset-0 rounded-3xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          />
+          <div className="relative flex items-center justify-between pointer-events-none">
             <span className="text-xs font-bold text-amber-400">إجمالي المسحوبات النقدية</span>
             <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
               <ArrowDownLeft className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-amber-300 font-mono tracking-tight">
+          <div className="relative z-10 text-xl sm:text-2xl font-black text-amber-300 font-mono tracking-tight pointer-events-none">
             <PrivacyMaskedAmount id="comp-fund-total-withdrawn" value={metrics.totalWithdrawn} label="إجمالي المسحوبات النقدية" size="md" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 pointer-events-none">
             <span>سحوبات ({txTypeCounts.WITHDRAWAL})</span>
             <span className="text-amber-400 font-bold">تصفية السندات ←</span>
           </div>
-        </button>
+        </div>
 
         {/* Card 3: Total Capital Deposited */}
-        <button
-          type="button"
-          onClick={() => selectLedgerFilter('DEPOSIT')}
-          className={`text-right p-5 rounded-3xl bg-slate-900 shadow-xl space-y-2 transition-all hover:-translate-y-0.5 cursor-pointer ${
+        <div
+          className={`relative isolate flex flex-col gap-2 text-right p-5 rounded-3xl bg-slate-900 shadow-xl transition-all hover:-translate-y-0.5 cursor-pointer ${
             activeSection === 'LEDGER' && txTypeFilter === 'DEPOSIT'
               ? 'border-2 border-blue-400 ring-2 ring-blue-500/20'
               : 'border border-slate-800 hover:border-blue-500/50'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => selectLedgerFilter('DEPOSIT')}
+            aria-label="استعراض سندات التغذية والإيداعات"
+            aria-pressed={activeSection === 'LEDGER' && txTypeFilter === 'DEPOSIT'}
+            className="absolute inset-0 rounded-3xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          />
+          <div className="relative flex items-center justify-between pointer-events-none">
             <span className="text-xs font-bold text-blue-400">إجمالي التغذية والإيداعات</span>
             <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
               <ArrowUpRight className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-white font-mono tracking-tight">
+          <div className="relative z-10 text-xl sm:text-2xl font-black text-white font-mono tracking-tight pointer-events-none">
             <PrivacyMaskedAmount id="comp-fund-total-deposited" value={metrics.totalDeposited} label="إجمالي التغذية والإيداعات" size="md" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 pointer-events-none">
             <span>إيداعات ({txTypeCounts.DEPOSIT})</span>
             <span className="text-blue-400 font-bold">استعراض ←</span>
           </div>
-        </button>
+        </div>
 
         {/* Card 4: Net Profits Collected */}
-        <button
-          type="button"
-          onClick={() => selectLedgerFilter('PROFIT_AND_REVENUE')}
-          className={`text-right p-5 rounded-3xl bg-slate-900 shadow-xl space-y-2 transition-all hover:-translate-y-0.5 cursor-pointer ${
+        <div
+          className={`relative isolate flex flex-col gap-2 text-right p-5 rounded-3xl bg-slate-900 shadow-xl transition-all hover:-translate-y-0.5 cursor-pointer ${
             activeSection === 'LEDGER' && (txTypeFilter === 'PROFIT_AND_REVENUE' || txTypeFilter === 'PAYMENT_RECEIVED')
               ? 'border-2 border-purple-400 ring-2 ring-purple-500/20'
               : 'border border-slate-800 hover:border-purple-500/50'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => selectLedgerFilter('PROFIT_AND_REVENUE')}
+            aria-label="تصفية سندات أرباح وعمولات الشركة"
+            aria-pressed={activeSection === 'LEDGER' && (txTypeFilter === 'PROFIT_AND_REVENUE' || txTypeFilter === 'PAYMENT_RECEIVED')}
+            className="absolute inset-0 rounded-3xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+          />
+          <div className="relative flex items-center justify-between pointer-events-none">
             <span className="text-xs font-bold text-purple-400">صافي أرباح وعمولات الشركة</span>
             <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-emerald-400 font-mono tracking-tight">
+          <div className="relative z-10 text-xl sm:text-2xl font-black text-emerald-400 font-mono tracking-tight pointer-events-none">
             <PrivacyMaskedAmount id="comp-fund-net-profits" value={metrics.netProfits} label="صافي أرباح وعمولات الشركة" size="md" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 pointer-events-none">
             <span>أقساط ({txTypeCounts.PAYMENT_RECEIVED}) + إيراد ({txTypeCounts.REVENUE})</span>
             <span className="text-purple-400 font-bold">تصفية ←</span>
           </div>
-        </button>
+        </div>
 
         {/* Card 5: Company Remaining Receivables in Market */}
-        <button
-          type="button"
-          onClick={selectRemainingDebtsSection}
-          className={`text-right p-5 rounded-3xl bg-slate-900 shadow-xl space-y-2 transition-all hover:-translate-y-0.5 cursor-pointer ${
+        <div
+          className={`relative isolate flex flex-col gap-2 text-right p-5 rounded-3xl bg-slate-900 shadow-xl transition-all hover:-translate-y-0.5 cursor-pointer ${
             activeSection === 'REMAINING_DEBTS'
               ? 'border-2 border-indigo-400 ring-2 ring-indigo-500/25 bg-indigo-950/20'
               : 'border border-indigo-500/30 hover:border-indigo-400/70'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={selectRemainingDebtsSection}
+            aria-label="عرض جدول ذمم قيد السداد للشركة"
+            aria-pressed={activeSection === 'REMAINING_DEBTS'}
+            className="absolute inset-0 rounded-3xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          />
+          <div className="relative flex items-center justify-between pointer-events-none">
             <span className="text-xs font-bold text-indigo-400">ذمم قيد السداد للشركة</span>
             <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
               <FileText className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-indigo-300 font-mono tracking-tight">
+          <div className="relative z-10 text-xl sm:text-2xl font-black text-indigo-300 font-mono tracking-tight pointer-events-none">
             <PrivacyMaskedAmount id="comp-fund-remaining-debts" value={companyRemainingDebts.companyRemainingIQD} label="ذمم قيد السداد للشركة" size="md" />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
+          <div className="relative flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 pointer-events-none">
             <span>{companyRemainingDebtsTable.totals.borrowersCount} زبون مدين</span>
             <span className="text-indigo-300 font-bold">عرض الجدول ←</span>
           </div>
-        </button>
+        </div>
       </div>
 
       {/* Comprehensive Interactive Ledger & Remaining Debts Section */}
