@@ -1,4 +1,6 @@
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, describe } from 'node:test';
 import { InvestorContract, InstallmentScheduleItem, Investor } from '../types/finance';
 
@@ -1067,6 +1069,23 @@ describe('Referral System: Type Definitions and Contracts', () => {
       splits.investorSharePercent + splits.effectiveReferrerPercent + splits.netCompanySharePercent,
       100
     );
+  });
+
+  test('Test 14: InvestorsView add & edit modals use unified Option C referral summary without confusing effective/net company percent', () => {
+    const viewSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/views/InvestorsView.tsx'),
+      'utf8'
+    );
+
+    assert.strictEqual(viewSrc.includes('الفعّال من إجمالي الربح'), false);
+    assert.strictEqual(viewSrc.includes('صافي الشركة:'), false);
+    assert.strictEqual(viewSrc.includes('effectiveRefPct'), false);
+
+    // Both Add and Edit modals must show the unified summary and dynamic note
+    const matchesSummary = viewSrc.match(/من حصة الشركة<\/strong>/g) || [];
+    const matchesNote = viewSrc.match(/تُحسب عمولة الوسيط \(/g) || [];
+    assert.strictEqual(matchesSummary.length, 2);
+    assert.strictEqual(matchesNote.length, 2);
   });
 });
 

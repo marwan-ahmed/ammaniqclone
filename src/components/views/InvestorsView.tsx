@@ -2020,22 +2020,18 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                       )}
                     </div>
 
-                    {formData.referrerId && (() => {
-                      const effectiveRefPct = Number(((formData.companySharePercent * formData.referrerSharePercent) / 100).toFixed(2));
-                      const netCompPct = Number(Math.max(0, formData.companySharePercent - effectiveRefPct).toFixed(2));
-                      return (
-                        <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] space-y-1">
-                          <div className="flex items-center justify-between text-slate-300 flex-wrap gap-1">
-                            <span>حصة المستثمر: <strong className="text-emerald-400 font-mono">%{formData.investorSharePercent}</strong></span>
-                            <span>عمولة الوسيط: <strong className="text-amber-400 font-mono">%{formData.referrerSharePercent} من الشركة (%{effectiveRefPct})</strong></span>
-                            <span>صافي الشركة: <strong className="text-blue-400 font-mono">%{netCompPct}</strong></span>
-                          </div>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">
-                            * ملاحظة: تُحسب عمولة الوسيط ({formData.referrerSharePercent}%) كنسبة من حصة الشركة ({formData.companySharePercent}%)، دون أي مساس بحصة المستثمر ({formData.investorSharePercent}%).
-                          </p>
+                    {formData.referrerId && (
+                      <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between text-slate-300 flex-wrap gap-1">
+                          <span>حصة المستثمر: <strong className="text-emerald-400 font-mono">%{formData.investorSharePercent}</strong></span>
+                          <span>حصة الشركة: <strong className="text-blue-400 font-mono">%{formData.companySharePercent}</strong></span>
+                          <span>عمولة الوسيط: <strong className="text-amber-400 font-mono">%{formData.referrerSharePercent} من حصة الشركة</strong></span>
                         </div>
-                      );
-                    })()}
+                        <p className="text-[10px] text-slate-400 leading-relaxed">
+                          * ملاحظة: تُحسب عمولة الوسيط ({formData.referrerSharePercent}%) كنسبة من حصة الشركة ({formData.companySharePercent}%)، دون أي مساس بحصة المستثمر ({formData.investorSharePercent}%).
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2500,9 +2496,16 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                             </button>
                           ))}
                         </div>
-                        <p className="text-[10px] text-amber-300/80">
-                          الفعّال من إجمالي الربح: %{Number(((editFormData.companySharePercent * editFormData.referrerSharePercent) / 100).toFixed(2))} | صافي الشركة: %{Number(Math.max(0, editFormData.companySharePercent - (editFormData.companySharePercent * editFormData.referrerSharePercent) / 100).toFixed(2))}
-                        </p>
+                        <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[10.5px] space-y-1">
+                          <div className="flex items-center justify-between text-slate-300 flex-wrap gap-1">
+                            <span>حصة المستثمر: <strong className="text-emerald-400 font-mono">%{editFormData.investorSharePercent}</strong></span>
+                            <span>حصة الشركة: <strong className="text-blue-400 font-mono">%{editFormData.companySharePercent}</strong></span>
+                            <span>عمولة الوسيط: <strong className="text-amber-400 font-mono">%{editFormData.referrerSharePercent} من حصة الشركة</strong></span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                            * ملاحظة: تُحسب عمولة الوسيط ({editFormData.referrerSharePercent}%) كنسبة من حصة الشركة ({editFormData.companySharePercent}%)، دون أي مساس بحصة المستثمر ({editFormData.investorSharePercent}%).
+                          </p>
+                        </div>
                       </div>
                     )}
                   </div>
