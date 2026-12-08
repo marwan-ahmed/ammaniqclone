@@ -1275,7 +1275,11 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                               منها {formatIQD(investor.totalReferralCommissionsEarned)} د.ع عمولات إحالة
                             </span>
                           ) : null}
-                          {(investor.totalProfitsWithdrawn || 0) > 0 ? (
+                          {(investor.totalProfitsWithdrawn || 0) > (investor.grossProfitsEarned || 0) ? (
+                            <span className="text-[10px] text-rose-400 font-bold block mt-0.5 whitespace-nowrap">
+                              سحب مسبق/تجاوز: -{formatIQD((investor.totalProfitsWithdrawn || 0) - (investor.grossProfitsEarned || 0))} د.ع
+                            </span>
+                          ) : (investor.totalProfitsWithdrawn || 0) > 0 ? (
                             <span className="text-[10px] text-slate-400 block mt-0.5 whitespace-nowrap">
                               تم سحب {formatIQD(investor.totalProfitsWithdrawn || 0)} د.ع من الأرباح
                             </span>

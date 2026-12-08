@@ -207,9 +207,11 @@ export function buildInvestorProfitLedgerRows(params: {
     return a.id.localeCompare(b.id);
   });
 
+  // True accounting running balance (never clamped at 0 so advance/overdrawn withdrawals
+  // are never erased and the final row always reconciles 100% with netProfitsBalanceIQD)
   let runningBalance = 0;
   for (const row of rows) {
-    runningBalance = Math.max(0, runningBalance + row.signedAmountIQD);
+    runningBalance += row.signedAmountIQD;
     row.runningBalanceAfterIQD = runningBalance;
   }
 

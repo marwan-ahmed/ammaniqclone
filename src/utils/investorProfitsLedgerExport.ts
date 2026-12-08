@@ -11,11 +11,16 @@ import { InvestorProfitLedgerRow } from '@/utils/investorProfitsLedger';
 
 const formatIQD = (amount: number): string => {
   const num = Number.isFinite(amount) ? Math.round(amount) : 0;
-  return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const sign = num < 0 ? '-' : '';
+  return `${sign}${Math.abs(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 };
 
-const formatSignedPrintIQD = (amount: number, sign: '+' | '-' | '' = ''): string =>
-  `<span dir="ltr" style="unicode-bidi: isolate;">${sign}${formatIQD(amount)}</span> د.ع`;
+const formatSignedPrintIQD = (amount: number, sign: '+' | '-' | '' = ''): string => {
+  const num = Number.isFinite(amount) ? Math.round(amount) : 0;
+  const resolvedSign = sign || (num < 0 ? '-' : '');
+  const formattedAbs = Math.abs(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `<span dir="ltr" style="unicode-bidi: isolate;">${resolvedSign}${formattedAbs}</span> د.ع`;
+};
 
 export function buildInvestorProfitsLedgerPrintHtml(params: {
   investorName: string;
@@ -60,7 +65,7 @@ export function buildInvestorProfitsLedgerPrintHtml(params: {
                 <td class="text-center nowrap font-mono" style="font-weight: 800; color: ${color};">
                   ${formatSignedPrintIQD(row.amountIQD, sign)}
                 </td>
-                <td class="text-center nowrap font-mono" style="font-weight: 800; color: #0f172a;">
+                <td class="text-center nowrap font-mono" style="font-weight: 800; color: ${row.runningBalanceAfterIQD < 0 ? '#be123c' : '#0f172a'};">
                   ${formatSignedPrintIQD(row.runningBalanceAfterIQD)}
                 </td>
               </tr>
@@ -79,8 +84,8 @@ export function buildInvestorProfitsLedgerPrintHtml(params: {
             <td class="text-center nowrap font-mono" style="padding: 8px; color: ${netInView >= 0 ? '#047857' : '#b45309'};">
               ${formatSignedPrintIQD(Math.abs(netInView), netInView >= 0 ? '+' : '-')}
             </td>
-            <td class="text-center nowrap font-mono" style="padding: 8px; color: #0f172a;">
-              ${formatSignedPrintIQD(breakdown.remainingProfitsIQD)}
+            <td class="text-center nowrap font-mono" style="padding: 8px; color: ${breakdown.netProfitsBalanceIQD < 0 ? '#be123c' : '#0f172a'};">
+              ${formatSignedPrintIQD(breakdown.netProfitsBalanceIQD)}
             </td>
           </tr>
         </tfoot>
@@ -96,7 +101,7 @@ export function buildInvestorProfitsLedgerPrintHtml(params: {
     metaItems: [
       { label: 'تاريخ الطباعة', value: new Date().toLocaleDateString('en-GB') },
       { label: 'عدد الحركات', value: String(rows.length) },
-      { label: 'صافي الأرباح المتبقية', value: `${formatIQD(breakdown.remainingProfitsIQD)} د.ع` },
+      { label: breakdown.overdrawnProfitsIQD > 0 ? 'صافي رصيد الأرباح (سحب مسبق)' : 'صافي الأرباح المتبقية', value: `${formatIQD(breakdown.netProfitsBalanceIQD)} د.ع` },
     ],
   });
 
@@ -104,7 +109,7 @@ export function buildInvestorProfitsLedgerPrintHtml(params: {
     { title: 'إجمالي أرباح الأقساط', value: `${formatIQD(breakdown.grossDirectProfitsIQD)} د.ع`, color: 'emerald' },
     { title: 'عمولات الإحالة المكتسبة', value: `${formatIQD(breakdown.grossReferralCommissionsIQD)} د.ع`, color: 'purple' },
     { title: 'إجمالي الأرباح المسحوبة', value: `${formatIQD(breakdown.withdrawnProfitsIQD)} د.ع`, color: 'amber' },
-    { title: 'صافي الأرباح المتبقية', value: `${formatIQD(breakdown.remainingProfitsIQD)} د.ع`, color: 'blue' },
+    { title: breakdown.overdrawnProfitsIQD > 0 ? 'صافي رصيد الأرباح (سحب مسبق)' : 'صافي الأرباح المتبقية', value: `${formatIQD(breakdown.netProfitsBalanceIQD)} د.ع`, color: breakdown.overdrawnProfitsIQD > 0 ? 'amber' : 'blue' },
   ]);
 
   const footerHtml = generateReportPrintFooterHtml({ profile });
@@ -188,8 +193,8 @@ export function buildInvestorProfitsLedgerExcelHtml(params: {
       <tr style="background-color: #f1f5f9; font-weight: bold;">
         <td colspan="7">الملخص النهائي — إجمالي المحقق: ${formatIQD(breakdown.grossProfitsEarnedIQD)} د.ع | المسحوب: ${formatIQD(breakdown.withdrawnProfitsIQD)} د.ع</td>
         <td>—</td>
-        <td class="number" style="color: #047857;">${formatIQD(breakdown.remainingProfitsIQD)} د.ع</td>
-        <td class="number">${formatIQD(breakdown.remainingProfitsIQD)} د.ع</td>
+        <td class="number" style="color: ${breakdown.netProfitsBalanceIQD < 0 ? '#be123c' : '#047857'};">${formatIQD(breakdown.netProfitsBalanceIQD)} د.ع</td>
+        <td class="number" style="color: ${breakdown.netProfitsBalanceIQD < 0 ? '#be123c' : '#0f172a'};">${formatIQD(breakdown.netProfitsBalanceIQD)} د.ع</td>
       </tr>
     `;
 

@@ -251,6 +251,11 @@ export const InvestorPortfolioHeader: React.FC<InvestorPortfolioHeaderProps> = (
               </span>
               <span className="text-emerald-400 font-bold shrink-0">عرض الكشف ←</span>
             </div>
+            {(selectedInvestor.totalProfitsWithdrawn || 0) > (selectedInvestor.grossProfitsEarned || 0) && (
+              <span className="text-[10.5px] text-rose-400 font-bold block">
+                تجاوز سحب مسبق: -{formatNumber((selectedInvestor.totalProfitsWithdrawn || 0) - (selectedInvestor.grossProfitsEarned || 0))} د.ع
+              </span>
+            )}
             {(selectedInvestor.totalReferralCommissionsEarned || 0) > 0 && (
               <span className="text-[10.5px] text-amber-400/90 block">
                 تشمل {formatNumber(selectedInvestor.totalReferralCommissionsEarned || 0)} د.ع عمولات إحالة

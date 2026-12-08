@@ -60,16 +60,37 @@ export const InvestorPortfolioProfitsLedger: React.FC<InvestorPortfolioProfitsLe
           <span className="text-[10.5px] text-slate-400 block">مخصومة من الأرباح المستحصلة</span>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-teal-950/30 border border-teal-400/40 space-y-1">
-          <div className="flex items-center justify-between text-teal-200 font-bold">
-            <span>صافي الأرباح المتبقية</span>
-            <Coins className="w-4 h-4 text-teal-400 shrink-0" />
+        <div
+          className={`p-3.5 rounded-2xl space-y-1 ${
+            breakdown.overdrawnProfitsIQD > 0
+              ? 'bg-rose-950/30 border border-rose-500/40'
+              : 'bg-teal-950/30 border border-teal-400/40'
+          }`}
+        >
+          <div
+            className={`flex items-center justify-between font-bold ${
+              breakdown.overdrawnProfitsIQD > 0 ? 'text-rose-200' : 'text-teal-200'
+            }`}
+          >
+            <span>{breakdown.overdrawnProfitsIQD > 0 ? 'صافي رصيد الأرباح (سحب مسبق)' : 'صافي الأرباح المتبقية'}</span>
+            <Coins className={`w-4 h-4 shrink-0 ${breakdown.overdrawnProfitsIQD > 0 ? 'text-rose-400' : 'text-teal-400'}`} />
           </div>
-          <p className="text-base font-black text-teal-300 font-mono">
-            {formatIQD(breakdown.remainingProfitsIQD)} <span className="text-[10px] font-normal">د.ع</span>
+          <p
+            className={`text-base font-black font-mono ${
+              breakdown.overdrawnProfitsIQD > 0 ? 'text-rose-400' : 'text-teal-300'
+            }`}
+          >
+            {breakdown.netProfitsBalanceIQD < 0 ? '-' : ''}
+            {formatIQD(Math.abs(breakdown.netProfitsBalanceIQD))} <span className="text-[10px] font-normal">د.ع</span>
           </p>
-          <span className="text-[10.5px] text-teal-400/80 block">
-            إجمالي المحقق ({formatIQD(breakdown.grossProfitsEarnedIQD)}) − المسحوب
+          <span
+            className={`text-[10.5px] block ${
+              breakdown.overdrawnProfitsIQD > 0 ? 'text-rose-300/90' : 'text-teal-400/80'
+            }`}
+          >
+            {breakdown.overdrawnProfitsIQD > 0
+              ? `تجاوز سحب مسبق بقيمة ${formatIQD(breakdown.overdrawnProfitsIQD)} د.ع • المتاح للسحب: 0 د.ع`
+              : `إجمالي المحقق (${formatIQD(breakdown.grossProfitsEarnedIQD)}) − المسحوب`}
           </span>
         </div>
       </div>
@@ -158,9 +179,12 @@ export const InvestorPortfolioProfitsLedger: React.FC<InvestorPortfolioProfitsLe
                         {formatIQD(row.amountIQD)} <span className="text-[10px] font-normal">د.ع</span>
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-center font-mono font-bold text-white text-sm whitespace-nowrap">
-                      {formatIQD(row.runningBalanceAfterIQD)}{' '}
-                      <span className="text-[10px] font-normal text-slate-400">د.ع</span>
+                    <td className="py-3.5 px-4 text-center font-mono font-bold text-sm whitespace-nowrap">
+                      <span className={row.runningBalanceAfterIQD < 0 ? 'text-rose-400' : 'text-white'}>
+                        {row.runningBalanceAfterIQD < 0 ? '-' : ''}
+                        {formatIQD(Math.abs(row.runningBalanceAfterIQD))}{' '}
+                        <span className="text-[10px] font-normal text-slate-400">د.ع</span>
+                      </span>
                     </td>
                   </tr>
                 );
@@ -182,8 +206,13 @@ export const InvestorPortfolioProfitsLedger: React.FC<InvestorPortfolioProfitsLe
                     {formatIQD(Math.abs(totalInDisplayed - totalOutDisplayed))} د.ع
                   </span>
                 </td>
-                <td className="py-3.5 px-4 text-center font-mono font-black text-teal-300 text-sm whitespace-nowrap">
-                  {formatIQD(breakdown.remainingProfitsIQD)} د.ع
+                <td
+                  className={`py-3.5 px-4 text-center font-mono font-black text-sm whitespace-nowrap ${
+                    breakdown.netProfitsBalanceIQD < 0 ? 'text-rose-400' : 'text-teal-300'
+                  }`}
+                >
+                  {breakdown.netProfitsBalanceIQD < 0 ? '-' : ''}
+                  {formatIQD(Math.abs(breakdown.netProfitsBalanceIQD))} د.ع
                 </td>
               </tr>
             </tfoot>

@@ -124,6 +124,8 @@ export const InvestorPortfolioTabs: React.FC<InvestorPortfolioTabsProps> = ({
         grossProfitsEarnedIQD: 0,
         withdrawnProfitsIQD: 0,
         remainingProfitsIQD: 0,
+        netProfitsBalanceIQD: 0,
+        overdrawnProfitsIQD: 0,
       };
     }
     return computeInvestorProfitsBreakdown({

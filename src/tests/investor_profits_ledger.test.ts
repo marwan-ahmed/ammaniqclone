@@ -238,4 +238,103 @@ test('Investor Collected Profits Detailed Ledger (كشف الأرباح المس
     assert.ok(tabsSrc.includes('طباعة كشف الأرباح (A4)'), 'Profits tab must support A4 print');
     assert.ok(tabsSrc.includes('تصدير Excel'), 'Profits tab must support Excel export');
   });
+
+  await t.test('4. Handles advance/overdrawn profit withdrawals without clamping running balance to 0', () => {
+    const investorId = 'inv-omar';
+    const walletId = 'w-omar';
+    const txs: LedgerTransaction[] = [
+      // Advance profit withdrawal before first installment arrives
+      {
+        id: 'tx-w-early',
+        referenceNo: '1',
+        date: '2025-12-16',
+        type: 'PROFIT_DISTRIBUTION',
+        investorId,
+        fromWalletId: walletId,
+        fromWalletName: 'صندوق السيد عمر',
+        toWalletId: 'ext',
+        toWalletName: 'نقداً',
+        amountIQD: 1000000,
+        description: 'سحب أرباح مسبق',
+      },
+      // First installment profit arrives 4 days later
+      {
+        id: 'tx-p-1',
+        referenceNo: '1',
+        date: '2025-12-20',
+        type: 'PAYMENT_RECEIVED',
+        investorId,
+        borrowerId: 'b1',
+        borrowerName: 'زبون',
+        fromWalletId: 'b1',
+        fromWalletName: 'زبون',
+        toWalletId: walletId,
+        toWalletName: 'صندوق السيد عمر',
+        amountIQD: 8000000,
+        investorProfitShareIQD: 906250,
+        companyProfitShareIQD: 906250,
+        description: 'سداد قسط 1',
+      },
+      // Second advance withdrawal
+      {
+        id: 'tx-w-2',
+        referenceNo: '2',
+        date: '2026-01-16',
+        type: 'PROFIT_DISTRIBUTION',
+        investorId,
+        fromWalletId: walletId,
+        fromWalletName: 'صندوق السيد عمر',
+        toWalletId: 'ext',
+        toWalletName: 'نقداً',
+        amountIQD: 1000000,
+        description: 'سحب أرباح ثاني',
+      },
+      // Second installment profit
+      {
+        id: 'tx-p-2',
+        referenceNo: '2',
+        date: '2026-01-20',
+        type: 'PAYMENT_RECEIVED',
+        investorId,
+        borrowerId: 'b1',
+        borrowerName: 'زبون',
+        fromWalletId: 'b1',
+        fromWalletName: 'زبون',
+        toWalletId: walletId,
+        toWalletName: 'صندوق السيد عمر',
+        amountIQD: 8000000,
+        investorProfitShareIQD: 557403,
+        companyProfitShareIQD: 557403,
+        description: 'سداد قسط 2',
+      },
+    ];
+
+    const breakdown = computeInvestorProfitsBreakdown({
+      investorId,
+      walletId,
+      contracts: [],
+      transactions: txs,
+    });
+    const rows = buildInvestorProfitLedgerRows({
+      investorId,
+      walletId,
+      contracts: [],
+      transactions: txs,
+    });
+
+    assert.strictEqual(breakdown.grossProfitsEarnedIQD, 1463653);
+    assert.strictEqual(breakdown.withdrawnProfitsIQD, 2000000);
+    assert.strictEqual(breakdown.remainingProfitsIQD, 0);
+    assert.strictEqual(breakdown.netProfitsBalanceIQD, -536347);
+    assert.strictEqual(breakdown.overdrawnProfitsIQD, 536347);
+
+    // Chronological running balances must never erase negative advance debt
+    assert.strictEqual(rows[0].runningBalanceAfterIQD, -1000000);
+    assert.strictEqual(rows[1].runningBalanceAfterIQD, -93750);
+    assert.strictEqual(rows[2].runningBalanceAfterIQD, -1093750);
+    assert.strictEqual(rows[3].runningBalanceAfterIQD, -536347);
+
+    // Final row MUST reconcile 100% with netProfitsBalanceIQD
+    assert.strictEqual(rows[rows.length - 1].runningBalanceAfterIQD, breakdown.netProfitsBalanceIQD);
+  });
 });

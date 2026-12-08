@@ -4,6 +4,8 @@ export interface InvestorProfitsBreakdown {
   grossProfitsEarnedIQD: number;
   withdrawnProfitsIQD: number;
   remainingProfitsIQD: number;
+  netProfitsBalanceIQD: number;
+  overdrawnProfitsIQD: number;
 }
 
 export interface ProfitWithdrawalValidationResult {
@@ -106,7 +108,9 @@ export function computeInvestorProfitsBreakdown(params: {
     .filter((tx) => isInvestorProfitWithdrawalTx(tx, investorId, walletId))
     .reduce((sum, tx) => sum + Math.max(0, Number(tx.amountIQD || 0)), 0);
 
-  const remainingProfitsIQD = Math.max(0, grossProfitsEarnedIQD - withdrawnProfitsIQD);
+  const netProfitsBalanceIQD = grossProfitsEarnedIQD - withdrawnProfitsIQD;
+  const remainingProfitsIQD = Math.max(0, netProfitsBalanceIQD);
+  const overdrawnProfitsIQD = Math.max(0, withdrawnProfitsIQD - grossProfitsEarnedIQD);
 
   return {
     grossDirectProfitsIQD,
@@ -114,6 +118,8 @@ export function computeInvestorProfitsBreakdown(params: {
     grossProfitsEarnedIQD,
     withdrawnProfitsIQD,
     remainingProfitsIQD,
+    netProfitsBalanceIQD,
+    overdrawnProfitsIQD,
   };
 }
 
