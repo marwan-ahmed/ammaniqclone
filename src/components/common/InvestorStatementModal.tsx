@@ -203,11 +203,14 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
       : inv
       ? Number(inv.availableLiquidity) || 0
       : 0;
-    const currentTotalCapitalIQD = inv
-      ? Number(inv.totalCapitalDeposited) || 0
-      : allTransactions
-          .filter((t) => t.type === 'DEPOSIT' && t.toWalletId === tx.toWalletId)
-          .reduce((sum, t) => sum + (Number(t.amountIQD) || 0), 0);
+    const currentTotalCapitalIQD =
+      targetWallet && targetWallet.totalCapitalDeposited !== undefined
+        ? Number(targetWallet.totalCapitalDeposited) || 0
+        : inv
+        ? Number(inv.totalCapitalDeposited) || 0
+        : allTransactions
+            .filter((t) => t.type === 'DEPOSIT' && t.toWalletId === tx.toWalletId)
+            .reduce((sum, t) => sum + (Number(t.amountIQD) || 0), 0);
 
     setEditingDepositTarget({
       transaction: tx,
@@ -716,7 +719,13 @@ export const InvestorStatementModal: React.FC<InvestorStatementModalProps> = ({
   const referralCommissionRows = useMemo(() => {
     return rawTargetTransactions
       .filter((tx) => {
-        const isReferral = tx.type === 'REFERRAL_COMMISSION' || tx.description?.includes('عمولة إحالة');
+        const isOutflow =
+          tx.type === 'PROFIT_DISTRIBUTION' ||
+          tx.type === 'INVESTOR_WITHDRAWAL' ||
+          tx.type === 'WITHDRAWAL' ||
+          tx.type === 'EXPENSE';
+        const isReferral =
+          tx.type === 'REFERRAL_COMMISSION' || (!isOutflow && tx.description?.includes('عمولة إحالة'));
         if (!isReferral) return false;
         if (startDate && tx.date < startDate) return false;
         if (endDate && tx.date > endDate) return false;

@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { wallets, ledgerTransactions } from '@/db/schema';
-import { eq, inArray } from 'drizzle-orm';
+import { wallets, ledgerTransactions, installmentContracts, installmentSchedules } from '@/db/schema';
+import { eq, inArray, or } from 'drizzle-orm';
+import { computeInvestorProfitsBreakdown, validateInvestorProfitWithdrawal } from '@/utils/investorProfits';
+import { buildWithdrawalLedgerDescription } from '@/utils/withdrawalCategories';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -12,85 +14,170 @@ const isUuid = (val?: string) =>
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { walletId, amountIQD, type, notes, receiptNo, recipientName, date } = body;
+    const { walletId, amountIQD, type, categoryLabel, notes, receiptNo, recipientName, date } = body;
+    const cleanCategoryLabel =
+      typeof categoryLabel === 'string' ? categoryLabel.trim().slice(0, 120) : '';
 
-    if (!walletId || amountIQD === undefined || Number(amountIQD) <= 0) {
+    const withdrawAmount = Number(amountIQD);
+    if (!walletId || amountIQD === undefined || !Number.isFinite(withdrawAmount) || withdrawAmount <= 0) {
       return NextResponse.json(
         { success: false, error: 'المحفظة وقيمة السحب (أكبر من 0) مطلوبان' },
         { status: 400 }
       );
     }
 
-    // 1. Fetch Wallet safely with UUID check
-    let wallet: typeof wallets.$inferSelect | undefined;
-    if (isUuid(walletId)) {
-      const [found] = await db
-        .select()
-        .from(wallets)
-        .where(eq(wallets.id, walletId))
-        .limit(1);
-      wallet = found;
-    }
-
-    // Fallback: If wallet-company or COMPANY or not found as UUID
-    if (!wallet && (walletId === 'wallet-company' || walletId === 'COMPANY' || !isUuid(walletId))) {
-      const [companyWallet] = await db
-        .select()
-        .from(wallets)
-        .where(eq(wallets.ownerType, 'COMPANY'))
-        .limit(1);
-      wallet = companyWallet;
-    }
-
-    if (!wallet) {
-      return NextResponse.json({ success: false, error: 'المحفظة المحددة غير موجودة بالسيستم' }, { status: 404 });
-    }
-
-    const withdrawAmount = Number(amountIQD);
-    const currentBalance = Number(wallet.balanceIQD);
-
-    if (currentBalance < withdrawAmount) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `الرصيد المتاح (${currentBalance.toLocaleString('en-US')} د.ع) لا يكفي لسحب مبلغ ${withdrawAmount.toLocaleString('en-US')} د.ع`
-        },
-        { status: 400 }
-      );
-    }
-
-    const newBalance = currentBalance - withdrawAmount;
-    const isCapital = type === 'CAPITAL_WITHDRAWAL';
-    const currentCapital = Number(wallet.totalCapitalDepositedIQD);
-    const newCapital = isCapital ? Math.max(0, currentCapital - withdrawAmount) : currentCapital;
-    let refNo = receiptNo && String(receiptNo).trim() ? String(receiptNo).trim() : '';
-    if (!refNo) {
-      try {
-        const recentTxs = await db
-          .select({ referenceNo: ledgerTransactions.referenceNo, type: ledgerTransactions.type, description: ledgerTransactions.description })
-          .from(ledgerTransactions)
-          .where(inArray(ledgerTransactions.type, ['PROFIT_DISTRIBUTION', 'EXPENSE']))
-          .limit(500);
-        const numericRefs = recentTxs
-          .filter((t) => t.type === 'PROFIT_DISTRIBUTION' || Boolean(t.description?.includes('سحب')))
-          .map((t) => {
-            const raw = String(t.referenceNo || '').trim();
-            if (/^\d+$/.test(raw)) {
-              const n = parseInt(raw, 10);
-              return !isNaN(n) && n > 0 && n < 1000 ? n : null;
-            }
-            return null;
-          })
-          .filter((n): n is number => n !== null);
-        refNo = numericRefs.length > 0 ? String(Math.max(...numericRefs) + 1) : '1';
-      } catch {
-        refNo = '1';
-      }
-    }
     const parsedDate = date && !isNaN(Date.parse(date)) ? new Date(date) : new Date();
+    const isExplicitCompanyTarget = walletId === 'wallet-company' || walletId === 'COMPANY';
 
-    const result = await db.transaction(async (tx) => {
-      // 1. Update Wallet by real DB UUID
+    const txResult = await db.transaction(async (tx) => {
+      // 1. Fetch Wallet atomically inside transaction (strict UUID or explicit company identifier only)
+      let wallet: typeof wallets.$inferSelect | undefined;
+      if (isUuid(walletId)) {
+        const [found] = await tx
+          .select()
+          .from(wallets)
+          .where(eq(wallets.id, walletId))
+          .limit(1);
+        wallet = found;
+      } else if (isExplicitCompanyTarget) {
+        const [companyWallet] = await tx
+          .select()
+          .from(wallets)
+          .where(eq(wallets.ownerType, 'COMPANY'))
+          .limit(1);
+        wallet = companyWallet;
+      }
+
+      if (!wallet) {
+        return {
+          errorResponse: NextResponse.json(
+            { success: false, error: 'المحفظة المحددة غير موجودة بالسيستم' },
+            { status: 404 }
+          ),
+        };
+      }
+
+      const currentBalance = Number(wallet.balanceIQD);
+
+      if (currentBalance < withdrawAmount) {
+        return {
+          errorResponse: NextResponse.json(
+            {
+              success: false,
+              error: `الرصيد المتاح (${currentBalance.toLocaleString('en-US')} د.ع) لا يكفي لسحب مبلغ ${withdrawAmount.toLocaleString('en-US')} د.ع`
+            },
+            { status: 400 }
+          ),
+        };
+      }
+
+      // Enforce server-side cap on PROFIT_WITHDRAWAL so principal capital cannot be silently withdrawn as profit
+      if (wallet.ownerType === 'INVESTOR' && wallet.investorId && type === 'PROFIT_WITHDRAWAL') {
+        const invId = wallet.investorId;
+        const [invTxs, invContracts] = await Promise.all([
+          tx
+            .select()
+            .from(ledgerTransactions)
+            .where(
+              or(
+                eq(ledgerTransactions.investorId, invId),
+                eq(ledgerTransactions.fromWalletId, wallet.id),
+                eq(ledgerTransactions.toWalletId, wallet.id)
+              )
+            ),
+          tx
+            .select({ id: installmentContracts.id, investorId: installmentContracts.investorId })
+            .from(installmentContracts)
+            .where(eq(installmentContracts.investorId, invId)),
+        ]);
+
+        const contractIds = invContracts.map((c) => c.id);
+        const invSchedules =
+          contractIds.length > 0
+            ? await tx
+                .select({
+                  contractId: installmentSchedules.contractId,
+                  status: installmentSchedules.status,
+                  investorProfitShareIQD: installmentSchedules.investorProfitShareIQD,
+                })
+                .from(installmentSchedules)
+                .where(inArray(installmentSchedules.contractId, contractIds))
+            : [];
+
+        const contractsWithSchedules = invContracts.map((c) => ({
+          investorId: c.investorId,
+          schedules: invSchedules
+            .filter((s) => s.contractId === c.id)
+            .map((s) => ({
+              status: s.status,
+              investorProfitShareIQD: parseFloat(s.investorProfitShareIQD || '0'),
+            })),
+        }));
+
+        const normalizedTxs = invTxs.map((t) => ({
+          type: t.type,
+          investorId: t.investorId || undefined,
+          fromWalletId: t.fromWalletId,
+          toWalletId: t.toWalletId,
+          amountIQD: parseFloat(t.amountIQD || '0'),
+          investorProfitShareIQD: t.investorProfitShareIQD ? parseFloat(t.investorProfitShareIQD) : undefined,
+          description: t.description,
+        }));
+
+        const breakdown = computeInvestorProfitsBreakdown({
+          investorId: invId,
+          walletId: wallet.id,
+          contracts: contractsWithSchedules,
+          transactions: normalizedTxs,
+        });
+
+        const profitCheck = validateInvestorProfitWithdrawal({
+          type,
+          amountIQD: withdrawAmount,
+          remainingProfitsIQD: breakdown.remainingProfitsIQD,
+        });
+
+        if (!profitCheck.valid) {
+          return {
+            errorResponse: NextResponse.json(
+              { success: false, error: profitCheck.error },
+              { status: 400 }
+            ),
+          };
+        }
+      }
+
+      const newBalance = currentBalance - withdrawAmount;
+      const isCapital = type === 'CAPITAL_WITHDRAWAL';
+      const isProfitWithdrawal = type === 'PROFIT_WITHDRAWAL' || type === 'COMMISSION_WITHDRAWAL' || !type;
+      const currentCapital = Number(wallet.totalCapitalDepositedIQD);
+      const newCapital = isCapital ? Math.max(0, currentCapital - withdrawAmount) : currentCapital;
+      let refNo = receiptNo && String(receiptNo).trim() ? String(receiptNo).trim() : '';
+      if (!refNo) {
+        try {
+          const recentTxs = await tx
+            .select({ referenceNo: ledgerTransactions.referenceNo, type: ledgerTransactions.type, description: ledgerTransactions.description })
+            .from(ledgerTransactions)
+            .where(inArray(ledgerTransactions.type, ['PROFIT_DISTRIBUTION', 'EXPENSE']))
+            .limit(500);
+          const numericRefs = recentTxs
+            .filter((t) => t.type === 'PROFIT_DISTRIBUTION' || Boolean(t.description?.includes('سحب')))
+            .map((t) => {
+              const raw = String(t.referenceNo || '').trim();
+              if (/^\d+$/.test(raw)) {
+                const n = parseInt(raw, 10);
+                return !isNaN(n) && n > 0 && n < 1000 ? n : null;
+              }
+              return null;
+            })
+            .filter((n): n is number => n !== null);
+          refNo = numericRefs.length > 0 ? String(Math.max(...numericRefs) + 1) : '1';
+        } catch {
+          refNo = '1';
+        }
+      }
+
+      // 2. Update Wallet by real DB UUID
       const [updatedWallet] = await tx
         .update(wallets)
         .set({
@@ -101,9 +188,23 @@ export async function POST(req: Request) {
         .where(eq(wallets.id, wallet.id))
         .returning();
 
-      // 2. Insert Transaction Ledger using valid Postgres tx_type enum ('PROFIT_DISTRIBUTION' or 'EXPENSE')
+      // 3. Insert Transaction Ledger using valid Postgres tx_type enum ('PROFIT_DISTRIBUTION' for profits, 'EXPENSE' for capital/general)
       const dbTxType: 'PROFIT_DISTRIBUTION' | 'EXPENSE' =
-        type === 'CAPITAL_WITHDRAWAL' ? 'EXPENSE' : 'PROFIT_DISTRIBUTION';
+        isProfitWithdrawal ? 'PROFIT_DISTRIBUTION' : 'EXPENSE';
+      const withdrawalTypeLabel = isCapital
+        ? 'رأس مال'
+        : isProfitWithdrawal
+        ? 'أرباح'
+        : 'سيولة نقدية عام';
+      const defaultBody = recipientName
+        ? `سحب ${withdrawalTypeLabel} لصالح (${recipientName}) بقيمة ${withdrawAmount.toLocaleString('en-US')} د.ع من ${wallet.ownerName}`
+        : `سحب ${withdrawalTypeLabel} بقيمة ${withdrawAmount.toLocaleString('en-US')} د.ع من ${wallet.ownerName}`;
+      const finalDescription = buildWithdrawalLedgerDescription({
+        type,
+        categoryLabel: cleanCategoryLabel,
+        notes: typeof notes === 'string' ? notes : undefined,
+        defaultBody,
+      });
 
       const [txRecord] = await tx
         .insert(ledgerTransactions)
@@ -115,22 +216,28 @@ export async function POST(req: Request) {
           toWalletId: '00000000-0000-0000-0000-000000000000', // External recipient dummy UUID
           investorId: wallet.investorId,
           amountIQD: withdrawAmount.toFixed(2),
-          description: notes || (recipientName
-            ? `سحب ${isCapital ? 'رأس مال' : 'أرباح'} لصالح (${recipientName}) بقيمة ${withdrawAmount.toLocaleString('en-US')} د.ع من ${wallet.ownerName}`
-            : `سحب ${isCapital ? 'رأس مال' : 'أرباح'} بقيمة ${withdrawAmount.toLocaleString('en-US')} د.ع من ${wallet.ownerName}`),
+          description: finalDescription,
         })
         .returning();
 
       return {
         wallet: updatedWallet,
         transaction: txRecord,
+        ownerName: wallet.ownerName,
       };
     });
 
+    if ('errorResponse' in txResult && txResult.errorResponse) {
+      return txResult.errorResponse;
+    }
+
     return NextResponse.json({
       success: true,
-      message: `تم سحب مبلغ ${withdrawAmount.toLocaleString('en-US')} د.ع بنجاح من ${wallet.ownerName}`,
-      data: result,
+      message: `تم سحب مبلغ ${withdrawAmount.toLocaleString('en-US')} د.ع بنجاح من ${txResult.ownerName}`,
+      data: {
+        wallet: txResult.wallet,
+        transaction: txResult.transaction,
+      },
     });
   } catch (error: any) {
     console.error('Error withdrawing capital/profits:', error);

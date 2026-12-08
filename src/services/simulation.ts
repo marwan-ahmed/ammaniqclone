@@ -20,6 +20,12 @@ import {
 } from '@/types/finance';
 import { getNextInvestorWithdrawalReceiptNumber, getNextDepositReceiptNumber } from '@/utils/receiptNumbering';
 import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
+import {
+  buildWithdrawalLedgerDescription,
+  cloneDefaultWithdrawalCategories,
+  normalizeWithdrawalCategories,
+  WithdrawalCategoryOption,
+} from '@/utils/withdrawalCategories';
 import { evaluateDepositAdjustment, refreshAutoDepositDescription } from '@/utils/depositAdjustment';
 
 export class SimulationStore {
@@ -41,6 +47,7 @@ export class SimulationStore {
   public privacyAutoHideSeconds: number;
   public numberingResetEpoch: string | null;
   public companyProfile: CompanyReportProfile;
+  public withdrawalCategories: WithdrawalCategoryOption[];
 
   constructor() {
     this.adminPasscode = '2026';
@@ -49,6 +56,7 @@ export class SimulationStore {
     this.privacyAutoHideSeconds = 30;
     this.numberingResetEpoch = null;
     this.companyProfile = { ...DEFAULT_COMPANY_REPORT_PROFILE };
+    this.withdrawalCategories = cloneDefaultWithdrawalCategories();
     if (typeof window !== 'undefined') {
       try {
         const cache = JSON.parse(localStorage.getItem('aman_finance_live_cache') || '{}');
@@ -69,6 +77,9 @@ export class SimulationStore {
         }
         if (cache.companyProfile && typeof cache.companyProfile === 'object') {
           this.companyProfile = normalizeCompanyReportProfile(cache.companyProfile, this.companyProfile);
+        }
+        if (Array.isArray(cache.withdrawalCategories) && cache.withdrawalCategories.length > 0) {
+          this.withdrawalCategories = normalizeWithdrawalCategories(cache.withdrawalCategories);
         }
       } catch {}
     }
@@ -328,6 +339,7 @@ export class SimulationStore {
         if (investor) {
           investor.availableLiquidity += amountForInvestorWallet;
           investor.totalProfitsEarned += paidInvestorProfit;
+          investor.grossProfitsEarned = (investor.grossProfitsEarned || 0) + paidInvestorProfit;
         }
 
         // Money flows to Company Wallet (حصة الشركة من الربح بعد اقتطاع عمولة الإحالة)
@@ -344,6 +356,7 @@ export class SimulationStore {
           const referrer = this.investors.find(inv => inv.id === refId);
           if (referrer) {
             referrer.totalProfitsEarned += paidReferrerProfit;
+            referrer.grossProfitsEarned = (referrer.grossProfitsEarned || 0) + paidReferrerProfit;
             referrer.totalReferralCommissionsEarned = (referrer.totalReferralCommissionsEarned || 0) + paidReferrerProfit;
             referrer.availableLiquidity += paidReferrerProfit;
           }
@@ -375,6 +388,7 @@ export class SimulationStore {
         id: `tx-${contract.borrowerId}-${sch.installmentNumber}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
         referenceNo: String(sch.receiptNumber || sch.installmentNumber),
         date: todayStr,
+        timestamp: paymentDate ? undefined : new Date().toISOString(),
         type: 'PAYMENT_RECEIVED',
         investorId: isCompanyContract ? this.companyWallet.id : investor?.id,
         investorName: isCompanyContract ? this.companyWallet.ownerName : investor?.name,
@@ -1332,6 +1346,7 @@ export class SimulationStore {
     investorId: string;
     amountIQD: number;
     type?: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL' | 'COMMISSION_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -1359,9 +1374,12 @@ export class SimulationStore {
     wallet.updatedAt = new Date().toISOString();
     investor.availableLiquidity = Math.max(0, investor.availableLiquidity - amount);
 
-    // If capital withdrawal, adjust capital
+    // If capital withdrawal, adjust capital; if profit/commission withdrawal, reduce remaining profits
     if (data.type === 'CAPITAL_WITHDRAWAL') {
       investor.totalCapitalDeposited = Math.max(0, investor.totalCapitalDeposited - amount);
+    } else if (data.type === 'PROFIT_WITHDRAWAL' || data.type === 'COMMISSION_WITHDRAWAL') {
+      investor.totalProfitsEarned = Math.max(0, investor.totalProfitsEarned - amount);
+      investor.totalProfitsWithdrawn = (investor.totalProfitsWithdrawn || 0) + amount;
     }
 
     const refNo =
@@ -1391,7 +1409,12 @@ export class SimulationStore {
       toWalletId: 'cash-out',
       toWalletName: `${roleLabel} نقداً (${investor.name})`,
       amountIQD: amount,
-      description: data.notes || `${txTypeDesc} لـ ${roleLabel} ${investor.name} بمبلغ ${amount.toLocaleString('en-US')} د.ع`
+      description: buildWithdrawalLedgerDescription({
+        type: data.type,
+        categoryLabel: data.categoryLabel,
+        notes: data.notes,
+        defaultBody: `${txTypeDesc} لـ ${roleLabel} ${investor.name} بمبلغ ${amount.toLocaleString('en-US')} د.ع`,
+      })
     };
 
     this.transactions.unshift(tx);
@@ -1411,6 +1434,7 @@ export class SimulationStore {
     amountIQD: number;
     recipientName?: string;
     type?: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -1443,12 +1467,14 @@ export class SimulationStore {
       : `WTH-COMP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
     const recipient = data.recipientName && data.recipientName.trim() ? data.recipientName.trim() : 'إدارة الشركة نقداً';
+    const customCategory = data.categoryLabel?.trim();
     const txTypeDesc =
-      data.type === 'PROFIT_WITHDRAWAL'
+      customCategory ||
+      (data.type === 'PROFIT_WITHDRAWAL'
         ? 'سحب أرباح شركة'
         : data.type === 'CAPITAL_WITHDRAWAL'
         ? 'سحب رأس مال'
-        : 'سحب نقدي من الخزينة';
+        : 'سحب نقدي من الخزينة');
 
     const txDate = data.date || new Date().toISOString().split('T')[0];
     const tx: LedgerTransaction = {
@@ -1961,7 +1987,6 @@ export class SimulationStore {
       targetWallet.updatedAt = new Date().toISOString();
       if (investor) {
         investor.availableLiquidity += paidForSch;
-        investor.totalProfitsEarned += Math.round(sch.profitAmountIQD * (paidForSch / (schOriginalAmount || 1)));
       }
 
       // Add Ledger Transaction record
@@ -3296,6 +3321,28 @@ export class SimulationStore {
       success: true,
       message: 'تم حفظ وتحديث بيانات وهوية الشركة بنجاح',
       profile: this.companyProfile
+    };
+  }
+
+  public setWithdrawalCategories(categories: WithdrawalCategoryOption[]): {
+    success: boolean;
+    message: string;
+    categories: WithdrawalCategoryOption[];
+  } {
+    this.withdrawalCategories = normalizeWithdrawalCategories(categories);
+    if (typeof window !== 'undefined') {
+      try {
+        const cache = JSON.parse(localStorage.getItem('aman_finance_live_cache') || '{}');
+        cache.withdrawalCategories = this.withdrawalCategories;
+        localStorage.setItem('aman_finance_live_cache', JSON.stringify(cache));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    return {
+      success: true,
+      message: 'تم حفظ وتحديث بنود السحب المخصصة بنجاح',
+      categories: this.withdrawalCategories
     };
   }
 }

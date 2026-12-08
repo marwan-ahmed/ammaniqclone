@@ -32,6 +32,7 @@ export interface InvestorWithdrawalReceiptData {
   walletName: string;
   amountIQD: number;
   type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL' | 'COMMISSION_WITHDRAWAL';
+  customTypeLabel?: string;
   previousBalance: number;
   newBalance: number;
   totalCapitalDeposited?: number;
@@ -86,7 +87,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
   const dateFormatted = receipt.date || new Date().toISOString().split('T')[0];
 
   const isBrokerCommission = receipt.type === 'COMMISSION_WITHDRAWAL';
-  const typeLabel =
+  const defaultTypeLabel =
     receipt.type === 'COMMISSION_WITHDRAWAL'
       ? 'سحب عمولات إحالة واستقطاب'
       : receipt.type === 'PROFIT_WITHDRAWAL'
@@ -94,6 +95,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
       : receipt.type === 'CAPITAL_WITHDRAWAL'
       ? 'سحب جزئي من رأس المال المودع'
       : 'سحب سيولة نقدية عامة';
+  const typeLabel = receipt.customTypeLabel?.trim() || defaultTypeLabel;
 
   const handleCopySummary = () => {
     const text = `
@@ -165,7 +167,7 @@ export const InvestorWithdrawalReceiptModal: React.FC<InvestorWithdrawalReceiptM
               ${receipt.investorPhone ? `<span class="meta-inline">(هاتف: ${receipt.investorPhone})</span>` : ''}
             </td>
             <td class="lbl">نوع السحب:</td>
-            <td class="val bold">${typeLabel}</td>
+            <td class="val bold">${escapeReportHtml(typeLabel)}</td>
           </tr>
           <tr>
             <td class="lbl">الصندوق المصروف منه:</td>

@@ -324,10 +324,10 @@ test('Installment Contract Creation - Investor filtering, profit margins, and mo
     assert.equal(row.totalPriceIQD, row.quantity * row.unitPriceIQD, 'Total must equal Quantity × Unit Price');
   });
 
-  await t.test('Installment Sales Invoice Table: default quantity of 1 and item prefixing', async () => {
+  await t.test('Installment Sales Invoice Table: default quantity of 1 and exact item name without forced prefix', async () => {
     const { getInvoiceTableItem } = await import('../components/common/ContractDocumentHubModal');
 
-    // Case with no explicit quantity (defaults to 1) and item name without prefix
+    // Case with no explicit quantity (defaults to 1) and exact item name preserved as entered
     const mockContractSingle: any = {
       contractNumber: 'CNT-2026-371',
       inventoryItemName: 'ايفون',
@@ -337,7 +337,7 @@ test('Installment Contract Creation - Investor filtering, profit margins, and mo
     const row = getInvoiceTableItem(mockContractSingle);
 
     assert.equal(row.index, 1);
-    assert.equal(row.itemName, 'بضاعة ايفون');
+    assert.equal(row.itemName, 'ايفون');
     assert.equal(row.quantity, 1);
     assert.equal(row.unit, 'قطعة');
     assert.equal(row.unitPriceIQD, 13000000);

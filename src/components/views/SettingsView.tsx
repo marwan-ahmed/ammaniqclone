@@ -44,6 +44,8 @@ import { formatNumber, formatIQD, formatUSD, formatDateTime } from '@/utils/form
 import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { validateBackupData, BackupValidationResult } from '@/utils/backup';
 import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
+import { WithdrawalCategoryOption } from '@/utils/withdrawalCategories';
+import { WithdrawalCategoriesSettingsCard } from '@/components/common/WithdrawalCategoriesSettingsCard';
 import { usePermissions } from '@/context/PermissionContext';
 
 interface SettingsViewProps {
@@ -59,6 +61,8 @@ interface SettingsViewProps {
   onLock?: () => void;
   companyProfile?: CompanyReportProfile;
   onSaveCompanyProfile?: (profile: CompanyReportProfile) => Promise<{ success: boolean; message: string }>;
+  withdrawalCategories?: WithdrawalCategoryOption[];
+  onSaveWithdrawalCategories?: (categories: WithdrawalCategoryOption[]) => Promise<{ success: boolean; message: string }>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -73,7 +77,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetNumbering,
   onLock,
   companyProfile,
-  onSaveCompanyProfile
+  onSaveCompanyProfile,
+  withdrawalCategories,
+  onSaveWithdrawalCategories
 }) => {
   const { hasPermission: contextHasPermission } = usePermissions();
   const hasPermission = propHasPermission || contextHasPermission;
@@ -1419,6 +1425,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </form>
         </div>
+
+        {/* Custom Withdrawal Categories Settings Card */}
+        <WithdrawalCategoriesSettingsCard
+          categories={withdrawalCategories}
+          canManageSettings={canManageSettings}
+          onSaveCategories={onSaveWithdrawalCategories}
+        />
 
         {/* Localization & Region */}
         <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 space-y-4 shadow-xl">

@@ -27,6 +27,7 @@ export interface CompanyWithdrawalReceiptData {
   amountIQD: number;
   recipientName: string;
   type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+  customTypeLabel?: string;
   previousBalance: number;
   newBalance: number;
   notes?: string;
@@ -68,12 +69,13 @@ export const CompanyWithdrawalReceiptModal: React.FC<CompanyWithdrawalReceiptMod
     });
   const dateFormatted = receipt.date || new Date().toISOString().split('T')[0];
 
-  const typeLabel =
+  const defaultTypeLabel =
     receipt.type === 'PROFIT_WITHDRAWAL'
       ? 'سحب أرباح شركة متحققة'
       : receipt.type === 'CAPITAL_WITHDRAWAL'
       ? 'سحب جزئي من رأس المال'
       : 'سحب سيولة نقدية عامة';
+  const typeLabel = receipt.customTypeLabel?.trim() || defaultTypeLabel;
 
   const handleCopySummary = () => {
     const text = `

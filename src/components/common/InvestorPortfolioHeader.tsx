@@ -74,6 +74,14 @@ export const InvestorPortfolioHeader: React.FC<InvestorPortfolioHeaderProps> = (
 }) => {
   const hidden = isInvestorHidden(selectedInvestor.id);
 
+  const handleCardKeyDown = (tab: PortfolioSubTab) => (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onSelectSubTab(tab);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Compact Full-Width Investor Selector Bar */}
@@ -196,86 +204,99 @@ export const InvestorPortfolioHeader: React.FC<InvestorPortfolioHeaderProps> = (
           </div>
 
           <div
-            className={`relative isolate flex flex-col gap-1.5 text-right p-4 rounded-2xl bg-amber-950/20 transition-all hover:-translate-y-0.5 cursor-pointer ${
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelectSubTab('WITHDRAWALS')}
+            onKeyDown={handleCardKeyDown('WITHDRAWALS')}
+            className={`text-right p-4 rounded-2xl bg-amber-950/20 space-y-1.5 transition-all hover:-translate-y-0.5 cursor-pointer ${
               activeSubTab === 'WITHDRAWALS' ? 'border-2 border-amber-400 ring-2 ring-amber-500/20' : 'border border-amber-500/30 hover:border-amber-400/70'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => onSelectSubTab('WITHDRAWALS')}
-              aria-label="عرض سجل المبالغ المسحوبة"
-              aria-pressed={activeSubTab === 'WITHDRAWALS'}
-              className="absolute inset-0 rounded-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-            />
-            <div className="relative flex items-center justify-between text-amber-400 pointer-events-none">
+            <div className="flex items-center justify-between text-amber-400">
               <span className="text-xs font-bold">المبالغ المسحوبة</span>
               <ArrowDownLeft className="w-4 h-4 text-amber-400 shrink-0" />
             </div>
-            <div className="relative z-10 text-lg font-black text-amber-300 font-mono pointer-events-none">
+            <div className="text-lg font-black text-amber-300 font-mono">
               <PrivacyMaskedAmount id={`inv-det-withdrawn-${selectedInvestor.id}`} value={totalWithdrawnAmount} label={`المسحوبات: ${selectedInvestor.name}`} size="sm" />
             </div>
-            <div className="relative flex items-center justify-between text-[11px] text-amber-500/80 pointer-events-none">
+            <div className="flex items-center justify-between text-[11px] text-amber-500/80">
               <span>{withdrawalsCount} حركات سحب نقدية</span>
               <span className="font-bold">عرض السجل ←</span>
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1.5">
-            <div className="flex items-center justify-between text-slate-400">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelectSubTab('PROFITS')}
+            onKeyDown={handleCardKeyDown('PROFITS')}
+            className={`text-right p-4 rounded-2xl bg-emerald-950/20 space-y-1.5 transition-all hover:-translate-y-0.5 cursor-pointer ${
+              activeSubTab === 'PROFITS'
+                ? 'border-2 border-emerald-400 ring-2 ring-emerald-500/20'
+                : 'border border-emerald-500/30 hover:border-emerald-400/70'
+            }`}
+          >
+            <div className="flex items-center justify-between text-emerald-300">
               <span className="text-xs font-bold">الأرباح المستحصلة</span>
               <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
             </div>
             <div className="text-lg font-black text-emerald-300 font-mono">
               <PrivacyMaskedAmount id={`inv-det-profits-${selectedInvestor.id}`} value={selectedInvestor.totalProfitsEarned} label={`الأرباح: ${selectedInvestor.name}`} size="sm" />
             </div>
-            <span className="text-[11px] text-slate-500 block">من الأقساط المسددة فعلياً</span>
+            <div className="flex items-center justify-between text-[11px] text-slate-400 gap-2">
+              <span className="truncate">
+                {(selectedInvestor.totalProfitsWithdrawn || 0) > 0
+                  ? `المتبقي بعد سحب ${formatNumber(selectedInvestor.totalProfitsWithdrawn || 0)} د.ع`
+                  : 'صافي الأرباح المتبقية'}
+              </span>
+              <span className="text-emerald-400 font-bold shrink-0">عرض الكشف ←</span>
+            </div>
+            {(selectedInvestor.totalReferralCommissionsEarned || 0) > 0 && (
+              <span className="text-[10.5px] text-amber-400/90 block">
+                تشمل {formatNumber(selectedInvestor.totalReferralCommissionsEarned || 0)} د.ع عمولات إحالة
+              </span>
+            )}
           </div>
 
           <div
-            className={`relative isolate flex flex-col gap-1.5 text-right p-4 rounded-2xl bg-slate-950/80 transition-all hover:-translate-y-0.5 cursor-pointer ${
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelectSubTab('INVENTORY')}
+            onKeyDown={handleCardKeyDown('INVENTORY')}
+            className={`text-right p-4 rounded-2xl bg-slate-950/80 space-y-1.5 transition-all hover:-translate-y-0.5 cursor-pointer ${
               activeSubTab === 'INVENTORY' ? 'border-2 border-amber-400 ring-2 ring-amber-500/20' : 'border border-slate-800 hover:border-amber-500/50'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => onSelectSubTab('INVENTORY')}
-              aria-label="عرض بضاعة المخزن"
-              aria-pressed={activeSubTab === 'INVENTORY'}
-              className="absolute inset-0 rounded-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-            />
-            <div className="relative flex items-center justify-between text-slate-300 pointer-events-none">
+            <div className="flex items-center justify-between text-slate-300">
               <span className="text-xs font-bold">بضاعة المخزن</span>
               <Boxes className="w-4 h-4 text-amber-400 shrink-0" />
             </div>
-            <div className="relative z-10 text-lg font-black text-white font-mono pointer-events-none">
+            <div className="text-lg font-black text-white font-mono">
               <PrivacyMaskedAmount id={`inv-det-invval-${selectedInvestor.id}`} value={totalInventoryValuation} label={`قيمة المخزون: ${selectedInvestor.name}`} size="sm" />
             </div>
-            <div className="relative flex items-center justify-between text-[11px] text-slate-400 pointer-events-none">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span>{inStockItemsCount} متوفر من {inventoryItemsCount} مادة</span>
               <span className="text-amber-400 font-bold">عرض المخزن ←</span>
             </div>
           </div>
 
           <div
-            className={`relative isolate flex flex-col gap-1.5 text-right p-4 rounded-2xl bg-teal-950/20 transition-all hover:-translate-y-0.5 cursor-pointer ${
+            role="button"
+            tabIndex={0}
+            onClick={() => onSelectSubTab('CONTRACTS')}
+            onKeyDown={handleCardKeyDown('CONTRACTS')}
+            className={`text-right p-4 rounded-2xl bg-teal-950/20 space-y-1.5 transition-all hover:-translate-y-0.5 cursor-pointer ${
               activeSubTab === 'CONTRACTS' ? 'border-2 border-teal-400 ring-2 ring-teal-500/20' : 'border border-teal-500/30 hover:border-teal-400/70'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => onSelectSubTab('CONTRACTS')}
-              aria-label="عرض ذمم قيد السداد"
-              aria-pressed={activeSubTab === 'CONTRACTS'}
-              className="absolute inset-0 rounded-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
-            />
-            <div className="relative flex items-center justify-between text-teal-300 pointer-events-none">
+            <div className="flex items-center justify-between text-teal-300">
               <span className="text-xs font-bold">ذمم قيد السداد (له)</span>
               <FileText className="w-4 h-4 text-teal-400 shrink-0" />
             </div>
-            <div className="relative z-10 text-lg font-black text-teal-300 font-mono pointer-events-none">
+            <div className="text-lg font-black text-teal-300 font-mono">
               <PrivacyMaskedAmount id={`inv-det-activeinv-${selectedInvestor.id}`} value={investorRemainingIQD} label={`ذمم قيد السداد: ${selectedInvestor.name}`} size="sm" />
             </div>
-            <div className="relative flex items-center justify-between text-[11px] text-slate-400 gap-2 pointer-events-none">
+            <div className="flex items-center justify-between text-[11px] text-slate-400 gap-2">
               <span className="truncate">
                 أصل: {formatNumber(investorPrincipalIQD)} + ربح: {formatNumber(investorProfitIQD)}
               </span>

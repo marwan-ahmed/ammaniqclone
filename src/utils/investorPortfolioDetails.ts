@@ -1,7 +1,7 @@
 import { InstallmentContract, InventoryItem, LedgerTransaction } from '@/types/finance';
 import { calculateInstallmentDueStatus, isContractCompleted } from '@/utils/installmentDates';
 
-export type PortfolioSubTab = 'CONTRACTS' | 'INVENTORY' | 'WITHDRAWALS';
+export type PortfolioSubTab = 'CONTRACTS' | 'INVENTORY' | 'WITHDRAWALS' | 'PROFITS';
 export type PortfolioContractStatusFilter = 'ALL' | 'ACTIVE' | 'OVERDUE' | 'COMPLETED';
 export type PortfolioInventoryFilter = 'ALL' | 'IN_STOCK' | 'FINANCED';
 

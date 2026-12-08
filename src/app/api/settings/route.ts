@@ -3,6 +3,10 @@ import { db } from '@/db';
 import { systemSettings } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { normalizeCompanyReportProfile } from '@/utils/printReportHeader';
+import {
+  normalizeWithdrawalCategories,
+  WITHDRAWAL_CATEGORIES_SETTING_KEY,
+} from '@/utils/withdrawalCategories';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -57,6 +61,9 @@ export async function GET(req: Request) {
         usdExchangeRatePer100: settingsDict['usd_exchange_rate_per_100'] ? Number(settingsDict['usd_exchange_rate_per_100']) : 153000,
         usdExchangeRateUpdatedAt: settingsDict['usd_exchange_rate_updated_at'] || '',
         companyProfile: resolvedCompanyProfile,
+        withdrawalCategories: normalizeWithdrawalCategories(
+          settingsDict[WITHDRAWAL_CATEGORIES_SETTING_KEY]
+        ),
         ...settingsDict
       }
     });
@@ -136,6 +143,50 @@ export async function POST(request: Request) {
         success: true,
         message: 'تم حفظ وتحديث بيانات وهوية الشركة في قاعدة البيانات بنجاح',
         companyProfile: normalizedProfile
+      });
+    }
+
+    // Handle custom withdrawal categories update
+    if (Array.isArray(body.withdrawalCategories)) {
+      const hasValidLabel = body.withdrawalCategories.some(
+        (item: unknown) =>
+          item &&
+          typeof item === 'object' &&
+          String((item as Record<string, unknown>).label ?? '').trim().length > 0
+      );
+      if (!hasValidLabel) {
+        return NextResponse.json(
+          { success: false, message: 'يرجى إضافة بند سحب واحد صالح على الأقل' },
+          { status: 400 }
+        );
+      }
+
+      const normalizedCategories = normalizeWithdrawalCategories(body.withdrawalCategories);
+      const safeUpdatedBy = String(updatedBy || 'مدير النظام').trim().slice(0, 120) || 'مدير النظام';
+      const now = new Date();
+
+      await db
+        .insert(systemSettings)
+        .values({
+          key: WITHDRAWAL_CATEGORIES_SETTING_KEY,
+          value: JSON.stringify(normalizedCategories),
+          description: 'قائمة بنود السحب المخصصة (نوع السحب / بند القيد) القابلة للتعديل من الإعدادات',
+          updatedAt: now,
+          updatedBy: safeUpdatedBy,
+        })
+        .onConflictDoUpdate({
+          target: systemSettings.key,
+          set: {
+            value: JSON.stringify(normalizedCategories),
+            updatedAt: now,
+            updatedBy: safeUpdatedBy,
+          },
+        });
+
+      return NextResponse.json({
+        success: true,
+        message: 'تم حفظ وتحديث بنود السحب المخصصة في قاعدة البيانات بنجاح',
+        withdrawalCategories: normalizedCategories,
       });
     }
 

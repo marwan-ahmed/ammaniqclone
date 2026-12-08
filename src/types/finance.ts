@@ -25,7 +25,9 @@ export interface Investor {
   totalCapitalDeposited: number; // د.ع
   activeInvestmentsAmount: number; // د.ع في المخزن وعقود التقسيط
   availableLiquidity: number; // د.ع السيولة النقدية في صندوق المستثمر
-  totalProfitsEarned: number; // د.ع
+  totalProfitsEarned: number; // د.ع (صافي الأرباح المستحصلة المتبقية بعد طرح سحوبات الأرباح)
+  grossProfitsEarned?: number; // د.ع (إجمالي الأرباح المستحصلة تاريخياً قبل السحوبات)
+  totalProfitsWithdrawn?: number; // د.ع (إجمالي مسحوبات الأرباح)
   totalLossesIncurred: number; // د.ع
   createdAt: string;
   isReferralPartner?: boolean; // هل هو شريك إحالة فقط (دون رأس مال)
@@ -41,6 +43,7 @@ export interface Wallet {
   ownerId: string; // 'company' or investorId
   ownerName: string;
   balance: number; // د.ع - السيولة النقدية المتاحة
+  totalCapitalDeposited?: number; // د.ع - صافي رأس المال المودع من قاعدة البيانات
   totalAssetsValuation: number; // قيمة البضائع الممولة القائمة
   totalDebtsValuation: number; // قيمة ذمم التقسيط القائمة للزبائن
   currency: 'IQD';
@@ -137,6 +140,7 @@ export interface LedgerTransaction {
   id: string;
   referenceNo: string;
   date: string;
+  timestamp?: string; // ISO timestamp for accurate local 00:00-23:59 day/time filtering
   type: 'DEPOSIT' | 'WITHDRAWAL' | 'INVESTOR_WITHDRAWAL' | 'PURCHASE_INVENTORY' | 'ISSUE_INSTALLMENT' | 'PAYMENT_RECEIVED' | 'EXPENSE' | 'REVENUE' | 'PROFIT_DISTRIBUTION' | 'INVENTORY_REVERSAL' | 'INVENTORY_ADJUSTMENT' | 'REFERRAL_COMMISSION';
   investorId?: string;
   investorName?: string;

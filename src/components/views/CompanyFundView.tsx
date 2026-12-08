@@ -62,6 +62,7 @@ interface CompanyFundViewProps {
     amountIQD: number;
     recipientName: string;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -259,6 +260,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
     amountIQD: number;
     recipientName: string;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -285,6 +287,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
           amountIQD: data.amountIQD,
           recipientName: data.recipientName,
           type: data.type,
+          customTypeLabel: data.categoryLabel,
           previousBalance: prevBal,
           newBalance: newBal,
           notes: data.notes,
@@ -1109,6 +1112,7 @@ export const CompanyFundView: React.FC<CompanyFundViewProps> = ({
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
         companyBalance={companyWallet.balance}
+        withdrawalCategories={store.withdrawalCategories}
         onSubmitWithdrawal={handleWithdrawalSubmit}
       />
 

@@ -67,6 +67,11 @@ import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
 import { InvestorPortfolioHeader } from '@/components/common/InvestorPortfolioHeader';
 import { InvestorPortfolioTabs } from '@/components/common/InvestorPortfolioTabs';
 import { isInventoryItemInStock, PortfolioSubTab } from '@/utils/investorPortfolioDetails';
+import { validateInvestorProfitWithdrawal } from '@/utils/investorProfits';
+import {
+  resolveWithdrawalCategories,
+  WITHDRAWAL_ACCOUNTING_TYPE_META,
+} from '@/utils/withdrawalCategories';
 
 export { formatIQD };
 
@@ -175,6 +180,7 @@ interface InvestorsViewProps {
     investorId: string;
     amountIQD: number;
     type?: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -279,18 +285,30 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       return () => window.removeEventListener('keydown', handleKeyDown);
     }
   }, [isAddModalOpen, isWithdrawModalOpen, isEditModalOpen, editingDepositTarget]);
+  const withdrawalCategories = useMemo(
+    () => resolveWithdrawalCategories(undefined, store.withdrawalCategories),
+    [store.withdrawalCategories]
+  );
+
   const [withdrawFormData, setWithdrawFormData] = useState<{
     amountIQD: number;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryId: string;
+    categoryLabel: string;
     notes: string;
     receiptNo: string;
     date: string;
-  }>({
-    amountIQD: 1000000,
-    type: 'PROFIT_WITHDRAWAL',
-    notes: '',
-    receiptNo: '',
-    date: new Date().toISOString().split('T')[0]
+  }>(() => {
+    const first = resolveWithdrawalCategories(undefined, store.withdrawalCategories)[0];
+    return {
+      amountIQD: 1000000,
+      type: first.accountingType,
+      categoryId: first.id,
+      categoryLabel: first.label,
+      notes: '',
+      receiptNo: '',
+      date: new Date().toISOString().split('T')[0]
+    };
   });
 
   const selectedInvestor = capitalInvestors.find((i) => i.id === selectedInvestorId) || capitalInvestors[0];
@@ -476,6 +494,16 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       return;
     }
 
+    const profitValidation = validateInvestorProfitWithdrawal({
+      type: withdrawFormData.type,
+      amountIQD: withdrawFormData.amountIQD,
+      remainingProfitsIQD: selectedInvestor.totalProfitsEarned,
+    });
+    if (!profitValidation.valid) {
+      alert(profitValidation.error);
+      return;
+    }
+
     const prevBalance = investorWallet.balance;
     const newBalance = Math.max(0, prevBalance - withdrawFormData.amountIQD);
     const assignedReceiptNo =
@@ -487,6 +515,7 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       investorId: selectedInvestor.id,
       amountIQD: withdrawFormData.amountIQD,
       type: withdrawFormData.type,
+      categoryLabel: withdrawFormData.categoryLabel,
       notes: withdrawFormData.notes,
       receiptNo: assignedReceiptNo,
       date: withdrawFormData.date
@@ -518,9 +547,13 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
           walletName: investorWallet.ownerName,
           amountIQD: withdrawFormData.amountIQD,
           type: withdrawFormData.type,
+          customTypeLabel: withdrawFormData.categoryLabel,
           previousBalance: prevBalance,
           newBalance: newBalance,
-          totalCapitalDeposited: selectedInvestor.totalCapitalDeposited,
+          totalCapitalDeposited:
+            withdrawFormData.type === 'CAPITAL_WITHDRAWAL'
+              ? Math.max(0, selectedInvestor.totalCapitalDeposited - withdrawFormData.amountIQD)
+              : selectedInvestor.totalCapitalDeposited,
           investorSharePercent: selectedInvestor.contract.investorSharePercent,
           notes: withdrawFormData.notes,
           recordedBy: store.companyProfile?.managerName || 'الإدارة العامة'
@@ -528,9 +561,12 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
         setSelectedWithdrawReceipt(receiptData);
         setIsWithdrawReceiptModalOpen(true);
 
+        const defaultCat = withdrawalCategories[0];
         setWithdrawFormData({
           amountIQD: 0,
-          type: 'PROFIT_WITHDRAWAL',
+          type: defaultCat.accountingType,
+          categoryId: defaultCat.id,
+          categoryLabel: defaultCat.label,
           notes: '',
           receiptNo: '',
           date: new Date().toISOString().split('T')[0]
@@ -648,8 +684,8 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
       return;
     }
 
-    if (formData.referrerId && formData.referrerSharePercent > formData.companySharePercent) {
-      alert(`عمولة الإحالة (${formData.referrerSharePercent}%) لا يمكن أن تتجاوز حصة الشركة من الأرباح (${formData.companySharePercent}%)`);
+    if (formData.referrerId && (formData.referrerSharePercent < 0 || formData.referrerSharePercent > 100)) {
+      alert('نسبة عمولة الإحالة للوسيط (من حصة الشركة) يجب أن تكون بين 0% و 100%');
       return;
     }
 
@@ -1222,12 +1258,26 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                           )}
                         </td>
 
-                        {/* Earned Profits */}
-                        <td className="py-4 px-4 whitespace-nowrap">
+                        {/* Earned Profits (Net Remaining after profit withdrawals) */}
+                        <td
+                          className="py-4 px-4 whitespace-nowrap"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedInvestorId(investor.id);
+                            setPortfolioSubTab('PROFITS');
+                            setViewMode('details');
+                          }}
+                          title="انقر لعرض كشف الأرباح المستحصلة التفصيلي"
+                        >
                           <PrivacyMaskedAmount id={`inv-prof-${investor.id}`} value={investor.totalProfitsEarned} label={`أرباح: ${investor.name}`} size="md" />
                           {investor.totalReferralCommissionsEarned ? (
                             <span className="text-[10px] text-amber-400/90 block mt-0.5 whitespace-nowrap">
                               منها {formatIQD(investor.totalReferralCommissionsEarned)} د.ع عمولات إحالة
+                            </span>
+                          ) : null}
+                          {(investor.totalProfitsWithdrawn || 0) > 0 ? (
+                            <span className="text-[10px] text-slate-400 block mt-0.5 whitespace-nowrap">
+                              تم سحب {formatIQD(investor.totalProfitsWithdrawn || 0)} د.ع من الأرباح
                             </span>
                           ) : null}
                         </td>
@@ -1707,9 +1757,16 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
               onOpenStatement={() => setIsStatementModalOpen(true)}
               onOpenWithdraw={() => {
                 const nextNum = getNextInvestorWithdrawalReceiptNumber(store.transactions);
+                const defaultCat = withdrawalCategories[0];
+                const defaultAmt =
+                  defaultCat.accountingType === 'PROFIT_WITHDRAWAL'
+                    ? Math.min(1000000, investorWallet?.balance || 0, Math.max(0, selectedInvestor.totalProfitsEarned))
+                    : Math.min(1000000, investorWallet?.balance || 0);
                 setWithdrawFormData({
-                  amountIQD: Math.min(1000000, investorWallet?.balance || 0),
-                  type: 'PROFIT_WITHDRAWAL',
+                  amountIQD: defaultAmt,
+                  type: defaultCat.accountingType,
+                  categoryId: defaultCat.id,
+                  categoryLabel: defaultCat.label,
                   notes: '',
                   receiptNo: nextNum,
                   date: new Date().toISOString().split('T')[0],
@@ -1740,6 +1797,11 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
               totalWithdrawnAmount={totalWithdrawnAmount}
               onOpenStatementModal={() => setIsStatementModalOpen(true)}
               onOpenWithdrawalReceipt={handleOpenPastWithdrawalReceipt}
+              selectedInvestor={selectedInvestor}
+              investorWalletId={investorWallet?.id}
+              allTransactions={store.transactions}
+              borrowers={store.borrowers}
+              companyProfile={store.companyProfile}
             />
           </div>
         ) : (
@@ -1939,33 +2001,37 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
 
                       {formData.referrerId && (
                         <div>
-                          <label className="block text-slate-400 mb-1 text-[11px]">نسبة عمولة الإحالة للوسيط (%)</label>
+                          <label className="block text-slate-400 mb-1 text-[11px]">نسبة عمولة الوسيط (% من حصة الشركة)</label>
                           <input
                             type="number"
                             min={0}
-                            max={formData.companySharePercent}
+                            max={100}
                             lang="en"
                             dir="ltr"
                             value={formData.referrerSharePercent}
-                            onChange={(e) => setFormData(prev => ({ ...prev, referrerSharePercent: Number(toEnglishDigits(e.target.value)) }))}
+                            onChange={(e) => setFormData(prev => ({ ...prev, referrerSharePercent: Math.min(100, Math.max(0, Number(toEnglishDigits(e.target.value)) || 0)) }))}
                             className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-amber-400 focus:outline-none focus:border-amber-500 text-right"
                           />
                         </div>
                       )}
                     </div>
 
-                    {formData.referrerId && (
-                      <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] space-y-1">
-                        <div className="flex items-center justify-between text-slate-300">
-                          <span>حصة المستثمر الجديد: <strong className="text-emerald-400 font-mono">%{formData.investorSharePercent}</strong></span>
-                          <span>عمولة الوسيط: <strong className="text-amber-400 font-mono">%{formData.referrerSharePercent}</strong></span>
-                          <span>صافي حصة الشركة: <strong className="text-blue-400 font-mono">%{Math.max(0, formData.companySharePercent - formData.referrerSharePercent)}</strong></span>
+                    {formData.referrerId && (() => {
+                      const effectiveRefPct = Number(((formData.companySharePercent * formData.referrerSharePercent) / 100).toFixed(2));
+                      const netCompPct = Number(Math.max(0, formData.companySharePercent - effectiveRefPct).toFixed(2));
+                      return (
+                        <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] space-y-1">
+                          <div className="flex items-center justify-between text-slate-300 flex-wrap gap-1">
+                            <span>حصة المستثمر: <strong className="text-emerald-400 font-mono">%{formData.investorSharePercent}</strong></span>
+                            <span>عمولة الوسيط: <strong className="text-amber-400 font-mono">%{formData.referrerSharePercent} من الشركة (%{effectiveRefPct})</strong></span>
+                            <span>صافي الشركة: <strong className="text-blue-400 font-mono">%{netCompPct}</strong></span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                            * ملاحظة: تُحسب عمولة الوسيط ({formData.referrerSharePercent}%) كنسبة من حصة الشركة ({formData.companySharePercent}%)، دون أي مساس بحصة المستثمر ({formData.investorSharePercent}%).
+                          </p>
                         </div>
-                        <p className="text-[10px] text-slate-400 leading-relaxed">
-                          * ملاحظة: تُقتطع عمولة الوسيط ({formData.referrerSharePercent}%) بالكامل من حصة الشركة ({formData.companySharePercent}%)، دون أي مساس بحصة المستثمر ({formData.investorSharePercent}%).
-                        </p>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -2061,10 +2127,15 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                 </div>
 
                 <div className="pt-2.5 border-t border-slate-800/80 space-y-1 text-left">
-                  <span className="text-slate-400 block text-[11px]">الأرباح المستحصلة للمستثمر:</span>
+                  <span className="text-slate-400 block text-[11px]">الأرباح المستحصلة المتبقية (قابلة للسحب):</span>
                   <strong className="text-emerald-400 text-xs sm:text-sm font-mono block">
                     {formatIQD(selectedInvestor.totalProfitsEarned)} د.ع
                   </strong>
+                  {(selectedInvestor.totalProfitsWithdrawn || 0) > 0 && (
+                    <span className="text-[10px] text-slate-400 block">
+                      إجمالي المحقق: {formatIQD(selectedInvestor.grossProfitsEarned ?? (selectedInvestor.totalProfitsEarned + (selectedInvestor.totalProfitsWithdrawn || 0)))} • مسحوب: {formatIQD(selectedInvestor.totalProfitsWithdrawn || 0)}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -2101,19 +2172,39 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
               <div className="space-y-1.5">
                 <label className="text-slate-300 font-semibold block">نوع السحب / بند القيد:</label>
                 <select
-                  value={withdrawFormData.type}
-                  onChange={(e) =>
-                    setWithdrawFormData({
-                      ...withdrawFormData,
-                      type: e.target.value as any
-                    })
+                  value={
+                    withdrawalCategories.some((c) => c.id === withdrawFormData.categoryId)
+                      ? withdrawFormData.categoryId
+                      : (withdrawalCategories.find((c) => c.accountingType === withdrawFormData.type)?.id ??
+                          withdrawalCategories[0].id)
                   }
+                  onChange={(e) => {
+                    const picked =
+                      withdrawalCategories.find((c) => c.id === e.target.value) ??
+                      withdrawalCategories[0];
+                    setWithdrawFormData((prev) => ({
+                      ...prev,
+                      type: picked.accountingType,
+                      categoryId: picked.id,
+                      categoryLabel: picked.label,
+                    }));
+                  }}
                   className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500"
                 >
-                  <option value="PROFIT_WITHDRAWAL">سحب أرباح متحققة (توزيع أرباح)</option>
-                  <option value="CAPITAL_WITHDRAWAL">سحب جزئي من رأس المال المودع</option>
-                  <option value="GENERAL_WITHDRAWAL">سحب سيولة نقدية عام</option>
+                  {withdrawalCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
                 </select>
+                <p className="text-[10px] text-slate-400 flex items-center justify-between gap-2">
+                  <span>{WITHDRAWAL_ACCOUNTING_TYPE_META[withdrawFormData.type].description}</span>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md border font-bold ${WITHDRAWAL_ACCOUNTING_TYPE_META[withdrawFormData.type].badgeClass}`}
+                  >
+                    {WITHDRAWAL_ACCOUNTING_TYPE_META[withdrawFormData.type].shortLabel}
+                  </span>
+                </p>
               </div>
 
               {/* Receipt Number */}
@@ -2164,6 +2255,20 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                     <span>تنبيه: المبلغ المطلوب يتجاوز السيولة النقدية المتاحة بالصندوق!</span>
                   </div>
                 )}
+
+                {withdrawFormData.type === 'PROFIT_WITHDRAWAL' && withdrawFormData.amountIQD > selectedInvestor.totalProfitsEarned && (
+                  <div className="flex items-center gap-2 text-amber-400 text-[11px] pt-1 border-t border-amber-500/20">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>تنبيه: مبلغ سحب الأرباح يتجاوز الأرباح المستحصلة المتبقية ({formatIQD(selectedInvestor.totalProfitsEarned)} د.ع). للسحب من رأس المال اختر «سحب جزئي من رأس المال المودع».</span>
+                  </div>
+                )}
+
+                {withdrawFormData.type === 'CAPITAL_WITHDRAWAL' && withdrawFormData.amountIQD > selectedInvestor.totalCapitalDeposited && (
+                  <div className="flex items-center gap-2 text-sky-300 text-[11px] pt-1 border-t border-sky-500/20">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-sky-400" />
+                    <span>ملاحظة: مبلغ السحب يتجاوز رأس المال المودع المسجّل حالياً ({formatIQD(selectedInvestor.totalCapitalDeposited)} د.ع)، سيتم تصفير رأس المال المودع وخصم كامل المبلغ من السيولة المتاحة.</span>
+                  </div>
+                )}
               </div>
 
               {/* Submit / Cancel Buttons */}
@@ -2181,7 +2286,8 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                   disabled={
                     isSubmittingWithdraw ||
                     withdrawFormData.amountIQD <= 0 ||
-                    withdrawFormData.amountIQD > investorWallet.balance
+                    withdrawFormData.amountIQD > investorWallet.balance ||
+                    (withdrawFormData.type === 'PROFIT_WITHDRAWAL' && withdrawFormData.amountIQD > selectedInvestor.totalProfitsEarned)
                   }
                   className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-600 text-slate-950 font-bold transition-all shadow-lg shadow-amber-500/20 flex items-center gap-2"
                 >
@@ -2354,40 +2460,45 @@ export const InvestorsView: React.FC<InvestorsViewProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-slate-300 font-semibold block">نسبة عمولة الوسيط (% من الربح):</label>
+                    <label className="text-slate-300 font-semibold block">نسبة عمولة الوسيط (% من حصة الشركة):</label>
                     <div className="flex items-center gap-2">
                       <input
                         type="number"
                         min={0}
-                        max={editFormData.companySharePercent}
+                        max={100}
                         step="0.5"
                         disabled={!editFormData.referrerId}
                         value={editFormData.referrerId ? editFormData.referrerSharePercent : 0}
                         onChange={(e) =>
                           setEditFormData({
                             ...editFormData,
-                            referrerSharePercent: Math.max(0, Number(e.target.value) || 0)
+                            referrerSharePercent: Math.min(100, Math.max(0, Number(e.target.value) || 0))
                           })
                         }
                         className="w-full p-3 rounded-xl bg-slate-950 border border-amber-500/40 disabled:opacity-40 text-amber-400 font-black text-center font-mono text-sm focus:outline-none focus:border-amber-500"
                       />
                     </div>
                     {editFormData.referrerId && (
-                      <div className="flex items-center gap-1.5 pt-1">
-                        {[5, 10, 15, 20].map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => setEditFormData({ ...editFormData, referrerSharePercent: pct })}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
-                              Number(editFormData.referrerSharePercent) === pct
-                                ? 'bg-amber-500 text-slate-950 border-amber-400'
-                                : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
-                            }`}
-                          >
-                            %{pct}
-                          </button>
-                        ))}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center gap-1.5">
+                          {[5, 10, 15, 20].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setEditFormData({ ...editFormData, referrerSharePercent: pct })}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                                Number(editFormData.referrerSharePercent) === pct
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                  : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                              }`}
+                            >
+                              %{pct}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-amber-300/80">
+                          الفعّال من إجمالي الربح: %{Number(((editFormData.companySharePercent * editFormData.referrerSharePercent) / 100).toFixed(2))} | صافي الشركة: %{Number(Math.max(0, editFormData.companySharePercent - (editFormData.companySharePercent * editFormData.referrerSharePercent) / 100).toFixed(2))}
+                        </p>
                       </div>
                     )}
                   </div>

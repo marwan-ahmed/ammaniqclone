@@ -132,8 +132,8 @@ export function getInvoiceTableItem(c: InstallmentContract): InvoiceTableItem {
   const quantity = c.quantity && c.quantity > 0 ? c.quantity : 1;
   const unitPriceIQD = Math.round(c.totalSalePriceIQD / quantity);
   const totalPriceIQD = quantity * unitPriceIQD;
-  const rawName = c.inventoryItemName || 'عامة';
-  const itemName = rawName.startsWith('بضاعة') ? rawName : `بضاعة ${rawName}`;
+  const rawName = (c.inventoryItemName || '').trim();
+  const itemName = rawName || '—';
 
   return {
     index: 1,

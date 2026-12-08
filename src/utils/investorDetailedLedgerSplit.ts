@@ -256,11 +256,16 @@ export function summarizeDetailedLedgerPeriod(
       periodCompanyInstallments += split.companyAmountIQD;
       periodCompanyNetInstallments += split.companyNetProfitIQD;
       periodCompanyReferrerInstallments += split.referrerProfitIQD;
+      if (tx.investorProfitShareIQD) {
+        periodInvestorProfits += Number(tx.investorProfitShareIQD || 0);
+      }
     }
-    if (tx.investorProfitShareIQD) {
-      periodInvestorProfits += Number(tx.investorProfitShareIQD || 0);
-    }
-    if (tx.type === 'REFERRAL_COMMISSION' || tx.description?.includes('عمولة إحالة')) {
+    const isOutflowTx =
+      tx.type === 'PROFIT_DISTRIBUTION' ||
+      tx.type === 'INVESTOR_WITHDRAWAL' ||
+      tx.type === 'WITHDRAWAL' ||
+      tx.type === 'EXPENSE';
+    if (tx.type === 'REFERRAL_COMMISSION' || (!isOutflowTx && tx.description?.includes('عمولة إحالة'))) {
       periodReferralCommissions += Number(tx.amountIQD || 0);
     }
   }

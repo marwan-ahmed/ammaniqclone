@@ -179,5 +179,8 @@ describe('Individual Portfolio Details Redesign Suite', () => {
     assert.ok(tabsSrc.includes('CompanyFundPaginationBar'));
     assert.ok(headerSrc.includes('InvestorSelectorBar'));
     assert.ok(headerSrc.includes('size="sm"'));
+    // Guard against HTML hydration error: clickable KPI cards containing PrivacyMaskedAmount must not use <button>
+    assert.ok(!/<button[\s\S]*?<PrivacyMaskedAmount/.test(headerSrc.replace(/<\/button>/g, '__END_BTN__').split('__END_BTN__').filter((chunk) => chunk.includes('<button')).join('\n')));
+    assert.ok(headerSrc.includes('role="button"'));
   });
 });

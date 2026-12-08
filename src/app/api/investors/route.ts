@@ -47,6 +47,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const parsedCapital = Number(capitalAmount);
+    if (!Number.isFinite(parsedCapital) || parsedCapital < 0 || (!Boolean(isReferralPartner) && parsedCapital <= 0)) {
+      return NextResponse.json(
+        { success: false, error: 'قيمة رأس المال المودع يجب أن تكون رقماً صالحاً أكبر من صفر للمستثمر' },
+        { status: 400 }
+      );
+    }
+
     // Check for duplicate in database if not explicitly bypassed
     if (!allowDuplicate) {
       const existingInvestors = await db.select().from(investors);

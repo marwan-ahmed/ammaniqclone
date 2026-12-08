@@ -17,15 +17,21 @@ import { tafqeetIQD } from '@/utils/tafqeet';
 import { CompanyWithdrawalReceiptData } from './CompanyWithdrawalReceiptModal';
 import { formatNumber } from '@/utils/formatters';
 import { DocumentDateField } from '@/components/common/DocumentDateField';
+import {
+  WithdrawalCategoryOption,
+  resolveWithdrawalCategories,
+} from '@/utils/withdrawalCategories';
 
 interface CompanyWithdrawalModalProps {
   isOpen: boolean;
   onClose: () => void;
   companyBalance: number;
+  withdrawalCategories?: WithdrawalCategoryOption[];
   onSubmitWithdrawal: (data: {
     amountIQD: number;
     recipientName: string;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -36,11 +42,20 @@ export const CompanyWithdrawalModal: React.FC<CompanyWithdrawalModalProps> = ({
   isOpen,
   onClose,
   companyBalance,
+  withdrawalCategories: propCategories,
   onSubmitWithdrawal
 }) => {
+  const categories = React.useMemo(
+    () => resolveWithdrawalCategories(propCategories),
+    [propCategories]
+  );
   const [amountIQD, setAmountIQD] = useState<number>(1000000);
   const [recipientName, setRecipientName] = useState<string>('أحمد إياد (المدير العام)');
-  const [type, setType] = useState<'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL'>('PROFIT_WITHDRAWAL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() => categories[0].id);
+  const [type, setType] = useState<'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL'>(
+    () => categories[0].accountingType
+  );
+  const [categoryLabel, setCategoryLabel] = useState<string>(() => categories[0].label);
   const [notes, setNotes] = useState<string>('');
   const [receiptNo, setReceiptNo] = useState<string>('');
   const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
@@ -53,9 +68,12 @@ export const CompanyWithdrawalModal: React.FC<CompanyWithdrawalModalProps> = ({
       setReceiptNo(generatedNo);
       setAmountIQD(Math.min(1000000, companyBalance > 0 ? companyBalance : 1000000));
       setDate(new Date().toISOString().split('T')[0]);
+      setSelectedCategoryId(categories[0].id);
+      setType(categories[0].accountingType);
+      setCategoryLabel(categories[0].label);
       setErrorMessage(null);
     }
-  }, [isOpen, companyBalance]);
+  }, [isOpen, companyBalance, categories]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -98,6 +116,7 @@ export const CompanyWithdrawalModal: React.FC<CompanyWithdrawalModalProps> = ({
         amountIQD,
         recipientName: recipientName.trim(),
         type,
+        categoryLabel,
         notes: notes.trim(),
         receiptNo: receiptNo.trim(),
         date: date || undefined
@@ -250,13 +269,25 @@ export const CompanyWithdrawalModal: React.FC<CompanyWithdrawalModalProps> = ({
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-300">نوع السحب / بند القيد *</label>
               <select
-                value={type}
-                onChange={(e) => setType(e.target.value as any)}
+                value={
+                  categories.some((c) => c.id === selectedCategoryId)
+                    ? selectedCategoryId
+                    : categories[0].id
+                }
+                onChange={(e) => {
+                  const picked =
+                    categories.find((c) => c.id === e.target.value) ?? categories[0];
+                  setSelectedCategoryId(picked.id);
+                  setType(picked.accountingType);
+                  setCategoryLabel(picked.label);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-white text-xs font-semibold focus:outline-none focus:border-amber-400 transition-all"
               >
-                <option value="PROFIT_WITHDRAWAL">سحب أرباح شركة متحققة</option>
-                <option value="CAPITAL_WITHDRAWAL">سحب جزئي من رأس المال المودع</option>
-                <option value="GENERAL_WITHDRAWAL">سحب سيولة نقدية عامة</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
+                  </option>
+                ))}
               </select>
             </div>
 

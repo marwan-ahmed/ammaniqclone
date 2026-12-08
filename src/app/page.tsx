@@ -37,6 +37,12 @@ import { Employee, SYSTEM_PERMISSIONS, SYSTEM_ADMIN_EMPLOYEE, TrashItem, TrashEn
 import { ShieldAlert, UserCheck, Lock, X, Check, ArrowRight, UserCog, Key, Eye, EyeOff, AlertCircle, Trash2 } from 'lucide-react';
 import { formatNumber } from '@/utils/formatters';
 import { CompanyReportProfile, normalizeCompanyReportProfile } from '@/utils/printReportHeader';
+import {
+  normalizeWithdrawalCategories,
+  WithdrawalCategoryOption,
+} from '@/utils/withdrawalCategories';
+import { computeInvestorProfitsBreakdown } from '@/utils/investorProfits';
+import { resolveInvestorCapitalDeposited } from '@/utils/investorCapital';
 
 const TAB_PERMISSION_MAP: Record<ActiveTab, { perm: string | string[] | null; title: string }> = {
   dashboard: { perm: 'DASHBOARD_VIEW', title: 'لوحة التحكم الرئيسية' },
@@ -86,7 +92,8 @@ export default function Home() {
         privacyPasscode: currentStore.privacyPasscode,
         privacyAutoHideSeconds: currentStore.privacyAutoHideSeconds,
         numberingResetEpoch: currentStore.numberingResetEpoch,
-        companyProfile: currentStore.companyProfile
+        companyProfile: currentStore.companyProfile,
+        withdrawalCategories: currentStore.withdrawalCategories
       }));
     } catch (e) {
       console.warn('Failed to save store cache:', e);
@@ -366,6 +373,10 @@ export default function Home() {
             ownerId: w.investorId || 'company-s',
             ownerName: w.ownerName,
             balance: parseFloat(w.balanceIQD || '0'),
+            totalCapitalDeposited:
+              w.totalCapitalDepositedIQD !== undefined && w.totalCapitalDepositedIQD !== null
+                ? parseFloat(w.totalCapitalDepositedIQD)
+                : undefined,
             totalAssetsValuation: 0,
             totalDebtsValuation: 0,
             currency: 'IQD',
@@ -422,10 +433,12 @@ export default function Home() {
               contractDate: new Date().toISOString().split('T')[0],
               notes: 'عقد افتراضي'
             },
-            totalCapitalDeposited: isBroker ? 0 : (matchW ? matchW.balance : 0),
+            totalCapitalDeposited: isBroker ? 0 : Math.max(0, matchW?.totalCapitalDeposited ?? 0),
             activeInvestmentsAmount: 0,
             availableLiquidity: matchW ? matchW.balance : 0,
             totalProfitsEarned: 0,
+            grossProfitsEarned: 0,
+            totalProfitsWithdrawn: 0,
             totalReferralCommissionsEarned: 0,
             totalLossesIncurred: 0,
             createdAt: inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
@@ -543,8 +556,6 @@ export default function Home() {
 
           if (investorObj) {
             investorObj.activeInvestmentsAmount += unpaidFinanced;
-            const earnedProfits = schedules.filter((s: any) => s.status === 'PAID').reduce((sum: number, s: any) => sum + s.investorProfitShareIQD, 0);
-            investorObj.totalProfitsEarned += earnedProfits;
           }
 
           const unitCost = itemObj ? itemObj.unitCostIQD : 0;
@@ -594,6 +605,7 @@ export default function Home() {
             id: tx.id,
             referenceNo: tx.referenceNo,
             date: tx.date ? new Date(tx.date).toISOString().split('T')[0] : '',
+            timestamp: tx.date ? new Date(tx.date).toISOString() : undefined,
             type: tx.type,
             investorId: tx.investorId || undefined,
             investorName: investorObj ? investorObj.name : undefined,
@@ -612,14 +624,19 @@ export default function Home() {
           };
         });
 
-        // Calculate and aggregate referral commissions earned for referrers
+        // Calculate collected profits from permanent ledger (with legacy schedule fallback)
+        // and deduct profit withdrawals so totalProfitsEarned reflects remaining collected profits
         newStore.investors.forEach((inv) => {
-          const refTxs = newStore.transactions.filter(
-            (t) => t.type === 'REFERRAL_COMMISSION' && (t.investorId === inv.id || t.toWalletId === inv.walletId)
-          );
-          const totalRefEarned = refTxs.reduce((sum, t) => sum + t.amountIQD, 0);
-          inv.totalReferralCommissionsEarned = totalRefEarned;
-          inv.totalProfitsEarned += totalRefEarned;
+          const breakdown = computeInvestorProfitsBreakdown({
+            investorId: inv.id,
+            walletId: inv.walletId,
+            contracts: newStore.contracts,
+            transactions: newStore.transactions,
+          });
+          inv.totalReferralCommissionsEarned = breakdown.grossReferralCommissionsIQD;
+          inv.grossProfitsEarned = breakdown.grossProfitsEarnedIQD;
+          inv.totalProfitsWithdrawn = breakdown.withdrawnProfitsIQD;
+          inv.totalProfitsEarned = breakdown.remainingProfitsIQD;
         });
 
         // 7. Map Expenses
@@ -676,14 +693,17 @@ export default function Home() {
           newStore.employees = dbEmps;
         }
 
-        // 10. Update totalCapitalDeposited for investors based on deposits in ledger transactions
+        // 10. Resolve net deposited capital for each investor using DB wallet column as source of truth
+        // (preserving CAPITAL_WITHDRAWAL deductions and never falling back to wallet cash liquidity)
         newStore.investors.forEach(investor => {
-          const depositsSum = newStore.transactions
-            .filter((tx: any) => tx.type === 'DEPOSIT' && tx.investorId === investor.id)
-            .reduce((sum: number, tx: any) => sum + tx.amountIQD, 0);
-          if (depositsSum > 0) {
-            investor.totalCapitalDeposited = depositsSum;
-          }
+          const matchW = newStore.wallets.find((w) => w.id === investor.walletId || w.ownerId === investor.id);
+          investor.totalCapitalDeposited = resolveInvestorCapitalDeposited({
+            investorId: investor.id,
+            walletId: matchW?.id || investor.walletId,
+            isBroker: investor.isReferralPartner,
+            dbTotalCapitalDepositedIQD: matchW?.totalCapitalDeposited,
+            transactions: newStore.transactions,
+          });
         });
 
         // 11. Map Direct Debts (دفتر الديون - منفصل تماماً)
@@ -790,6 +810,9 @@ export default function Home() {
           managerName: json.data.settings?.manager_name,
         });
         newStore.companyProfile = dbCompanyProfile;
+        newStore.withdrawalCategories = normalizeWithdrawalCategories(
+          json.data.settings?.withdrawal_categories
+        );
 
         setStore(newStore);
       }
@@ -825,6 +848,41 @@ export default function Home() {
       return { success: false, message: json?.message || 'تعذر حفظ بيانات الشركة' };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ بيانات الشركة';
+      return { success: false, message };
+    }
+  };
+
+  // Update Custom Withdrawal Categories & Persist to Neon DB
+  const handleSaveWithdrawalCategories = async (
+    categories: WithdrawalCategoryOption[]
+  ): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          withdrawalCategories: categories,
+          updatedBy: currentEmployee?.name || 'مدير النظام'
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const savedCategories = normalizeWithdrawalCategories(
+          json.withdrawalCategories || categories
+        );
+        setStore((prevStore) => {
+          const updated: SimulationStore = Object.assign(
+            Object.create(SimulationStore.prototype),
+            prevStore
+          );
+          updated.setWithdrawalCategories(savedCategories);
+          return updated;
+        });
+        return { success: true, message: json.message || 'تم حفظ بنود السحب المخصصة بنجاح' };
+      }
+      return { success: false, message: json?.message || 'تعذر حفظ بنود السحب المخصصة' };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ بنود السحب المخصصة';
       return { success: false, message };
     }
   };
@@ -959,11 +1017,13 @@ export default function Home() {
         body: JSON.stringify({ scheduleId, paidAmountIQD: customPaidAmountIQD, paidDate }),
       });
       const json = await res.json();
-      if (json.success) {
+      if (res.ok && json.success) {
         // Sync in background without blocking UI
         await fetchLiveData();
       } else {
         console.warn('Payment API returned error:', json.error);
+        await fetchLiveData();
+        return { success: false, message: json.error || 'تعذر تسديد القسط في قاعدة البيانات' };
       }
     } catch (err) {
       console.warn('API call fallback to state:', err);
@@ -1417,16 +1477,18 @@ export default function Home() {
           walletId: targetWallet?.id || data.walletId,
           amountIQD: data.amountIQD,
           type: data.type,
+          categoryLabel: data.categoryLabel,
           notes: data.notes,
           receiptNo: data.receiptNo,
           date: data.date,
         }),
       });
       const json = await res.json();
-      if (json.success) {
+      if (res.ok && json.success) {
         await fetchLiveData();
         return { success: true, message: json.message };
       } else {
+        await fetchLiveData();
         return { success: false, message: json.error || 'تعذر سحب المبلغ من قاعدة البيانات' };
       }
     } catch (err: any) {
@@ -1439,6 +1501,7 @@ export default function Home() {
     amountIQD: number;
     recipientName: string;
     type: 'PROFIT_WITHDRAWAL' | 'CAPITAL_WITHDRAWAL' | 'GENERAL_WITHDRAWAL';
+    categoryLabel?: string;
     notes?: string;
     receiptNo?: string;
     date?: string;
@@ -1461,6 +1524,7 @@ export default function Home() {
           amountIQD: data.amountIQD,
           recipientName: data.recipientName,
           type: data.type,
+          categoryLabel: data.categoryLabel,
           notes: data.notes,
           receiptNo: data.receiptNo,
           date: data.date,
@@ -2501,6 +2565,8 @@ export default function Home() {
                     onLock={() => handleLockProtectedTab('settings')}
                     companyProfile={store.companyProfile}
                     onSaveCompanyProfile={handleSaveCompanyProfile}
+                    withdrawalCategories={store.withdrawalCategories}
+                    onSaveWithdrawalCategories={handleSaveWithdrawalCategories}
                   />
                 )
               )}

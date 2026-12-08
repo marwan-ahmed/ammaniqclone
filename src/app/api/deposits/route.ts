@@ -18,61 +18,64 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { walletId, amountIQD, notes, date } = body;
 
-    if (!walletId || amountIQD === undefined || Number(amountIQD) <= 0) {
+    const depositAmount = Number(amountIQD);
+    if (!walletId || amountIQD === undefined || !Number.isFinite(depositAmount) || depositAmount <= 0) {
       return NextResponse.json(
         { success: false, error: 'المحفظة وقيمة الإيداع (أكبر من 0) مطلوبان' },
         { status: 400 }
       );
     }
 
-    // 1. Fetch Wallet safely with UUID check
-    let wallet: typeof wallets.$inferSelect | undefined;
-    if (isUuid(walletId)) {
-      const [found] = await db
-        .select()
-        .from(wallets)
-        .where(eq(wallets.id, walletId))
-        .limit(1);
-      wallet = found;
-    }
-
-    // Fallback: If wallet-company or COMPANY or not found as UUID
-    if (!wallet && (walletId === 'wallet-company' || walletId === 'COMPANY' || !isUuid(walletId))) {
-      const [companyWallet] = await db
-        .select()
-        .from(wallets)
-        .where(eq(wallets.ownerType, 'COMPANY'))
-        .limit(1);
-
-      if (companyWallet) {
-        wallet = companyWallet;
-      } else {
-        // Auto-seed company wallet row if missing from DB
-        const [created] = await db
-          .insert(wallets)
-          .values({
-            ownerType: 'COMPANY',
-            ownerName: 'صندوق نظام أمان للتقسيط الرئيسي',
-            balanceIQD: '0.00',
-            totalCapitalDepositedIQD: '0.00',
-            updatedAt: new Date(),
-          })
-          .returning();
-        wallet = created;
-      }
-    }
-
-    if (!wallet) {
-      return NextResponse.json({ success: false, error: 'المحفظة المحددة غير موجودة بالسيستم' }, { status: 404 });
-    }
-
-    const depositAmount = Number(amountIQD);
-    const newBalance = Number(wallet.balanceIQD) + depositAmount;
-    const newCapital = Number(wallet.totalCapitalDepositedIQD) + depositAmount;
-
     const parsedDate = date && !isNaN(Date.parse(date)) ? new Date(date) : new Date();
+    const isExplicitCompanyTarget = walletId === 'wallet-company' || walletId === 'COMPANY';
 
-    const result = await db.transaction(async (tx) => {
+    const txResult = await db.transaction(async (tx) => {
+      // 1. Fetch Wallet atomically inside transaction (strict UUID or explicit company identifier only)
+      let wallet: typeof wallets.$inferSelect | undefined;
+      if (isUuid(walletId)) {
+        const [found] = await tx
+          .select()
+          .from(wallets)
+          .where(eq(wallets.id, walletId))
+          .limit(1);
+        wallet = found;
+      } else if (isExplicitCompanyTarget) {
+        const [companyWallet] = await tx
+          .select()
+          .from(wallets)
+          .where(eq(wallets.ownerType, 'COMPANY'))
+          .limit(1);
+
+        if (companyWallet) {
+          wallet = companyWallet;
+        } else {
+          // Auto-seed company wallet row if missing from DB
+          const [created] = await tx
+            .insert(wallets)
+            .values({
+              ownerType: 'COMPANY',
+              ownerName: 'صندوق نظام أمان للتقسيط الرئيسي',
+              balanceIQD: '0.00',
+              totalCapitalDepositedIQD: '0.00',
+              updatedAt: new Date(),
+            })
+            .returning();
+          wallet = created;
+        }
+      }
+
+      if (!wallet) {
+        return {
+          errorResponse: NextResponse.json(
+            { success: false, error: 'المحفظة المحددة غير موجودة بالسيستم' },
+            { status: 404 }
+          ),
+        };
+      }
+
+      const newBalance = Number(wallet.balanceIQD) + depositAmount;
+      const newCapital = Number(wallet.totalCapitalDepositedIQD) + depositAmount;
+
       // Determine next sequential receipt number (1, 2, 3, 4...)
       let refNo = '1';
       try {
@@ -96,7 +99,7 @@ export async function POST(req: Request) {
         refNo = '1';
       }
 
-      // 1. Update Wallet by its real DB UUID
+      // 2. Update Wallet by its real DB UUID
       const [updatedWallet] = await tx
         .update(wallets)
         .set({
@@ -107,7 +110,7 @@ export async function POST(req: Request) {
         .where(eq(wallets.id, wallet.id))
         .returning();
 
-      // 2. Insert Transaction Ledger
+      // 3. Insert Transaction Ledger
       const [txRecord] = await tx
         .insert(ledgerTransactions)
         .values({
@@ -125,13 +128,21 @@ export async function POST(req: Request) {
       return {
         wallet: updatedWallet,
         transaction: txRecord,
+        ownerName: wallet.ownerName,
       };
     });
 
+    if ('errorResponse' in txResult && txResult.errorResponse) {
+      return txResult.errorResponse;
+    }
+
     return NextResponse.json({
       success: true,
-      message: `تم إيداع مبلغ ${depositAmount.toLocaleString('en-US')} د.ع بنجاح في ${wallet.ownerName}`,
-      data: result,
+      message: `تم إيداع مبلغ ${depositAmount.toLocaleString('en-US')} د.ع بنجاح في ${txResult.ownerName}`,
+      data: {
+        wallet: txResult.wallet,
+        transaction: txResult.transaction,
+      },
     });
   } catch (error: unknown) {
     console.error('Error depositing capital:', error);

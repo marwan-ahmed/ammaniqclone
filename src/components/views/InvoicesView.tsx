@@ -992,7 +992,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     csvContent += `اسم العميل,${contract.borrowerName}\n`;
     csvContent += `العنوان,${borrower?.city || 'سامراء'}\n`;
     csvContent += `الهاتف,${borrower?.phone || 'غير مدخل'}\n`;
-    csvContent += `اسم المنتج,بضاعة ${contract.inventoryItemName}\n`;
+    csvContent += `اسم المنتج,${contract.inventoryItemName}\n`;
     csvContent += `إجمالي المبلغ,${contract.totalSalePriceIQD}\n`;
     csvContent += `المقدمة,${contract.downPaymentIQD}\n`;
     csvContent += `إجمالي المسدد,${totalPaid}\n`;
@@ -1057,7 +1057,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </tr>
           <tr>
             <th>رقم العقد</th><td>${getContractNumber(contract)}</td>
-            <th>اسم المنتج</th><td>بضاعة ${contract.inventoryItemName}</td>
+            <th>اسم المنتج</th><td>${contract.inventoryItemName}</td>
             <th>إجمالي المبلغ</th><td>${formatNumber(contract.totalSalePriceIQD)} دينار</td>
           </tr>
           <tr>
@@ -1593,7 +1593,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
                       <div className="text-left shrink-0">
                         <span className="text-xs font-bold text-slate-200 block">
-                          بضاعة {c.inventoryItemName}
+                          {c.inventoryItemName}
                         </span>
                         <span className="text-[11px] text-slate-400 block mt-0.5">
                           البدء: <strong className="text-slate-300 font-mono">{c.startDate}</strong> ({c.monthsCount} شهر)
@@ -2540,7 +2540,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                       <tbody>
                         <tr>
                           <td className="border border-black p-1.5">1</td>
-                          <td className="border border-black p-1.5 font-bold text-right pr-3">بضاعة {c.inventoryItemName}</td>
+                          <td className="border border-black p-1.5 font-bold text-right pr-3">{c.inventoryItemName}</td>
                           <td className="border border-black p-1.5 font-mono">1</td>
                           <td className="border border-black p-1.5">قطعة</td>
                           <td className="border border-black p-1.5 font-mono font-bold">{formatNumber(c.totalSalePriceIQD)}</td>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users,
   Boxes,
@@ -13,7 +13,8 @@ import {
   Building2,
   TrendingUp,
   Coins,
-  ArrowUpRight
+  ArrowUpRight,
+  CalendarCheck
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
 
@@ -23,6 +24,13 @@ import { PrivacyToggleButton } from '@/components/common/PrivacyToggleButton';
 import { calculateInstallmentDueStatus, isBorrowerSettled } from '@/utils/installmentDates';
 import { getCapitalInvestors, getCapitalWallets } from '@/utils/investorSelectors';
 import { summarizeContractsRemainingDebts } from '@/utils/walletRemainingDebts';
+import {
+  buildDailyCollectionRows,
+  getIraqDateKey,
+  getMsUntilNextIraqMidnight,
+  summarizeDailyCollections
+} from '@/utils/dailyCollections';
+import { DailyCollectionsModal } from '@/components/common/DailyCollectionsModal';
 
 interface DashboardViewProps {
   store: SimulationStore;
@@ -31,6 +39,28 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ store, onPaySchedule, setActiveTab }) => {
+  const [isDailyModalOpen, setIsDailyModalOpen] = useState(false);
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getIraqDateKey());
+
+  // Automatically roll over at 00:00:01 Iraq local time so daily collections reset cleanly each day
+  useEffect(() => {
+    const msUntilMidnight = getMsUntilNextIraqMidnight();
+    const timer = window.setTimeout(() => {
+      setTodayDateKey(getIraqDateKey());
+    }, msUntilMidnight);
+    return () => window.clearTimeout(timer);
+  }, [todayDateKey]);
+
+  const todayCollectionsSummary = useMemo(() => {
+    const rows = buildDailyCollectionRows(store.transactions, {
+      targetDateKey: todayDateKey,
+      investors: store.investors,
+      borrowers: store.borrowers,
+      companyWalletId: store.companyWallet?.id
+    });
+    return summarizeDailyCollections(rows);
+  }, [store.transactions, store.investors, store.borrowers, store.companyWallet?.id, todayDateKey]);
+
   const capitalInvestors = getCapitalInvestors(store.investors);
   const capitalWallets = getCapitalWallets(store.wallets, store.investors);
   const totalInvestorCapital = capitalInvestors.reduce((acc, inv) => acc + inv.totalCapitalDeposited, 0);
@@ -143,9 +173,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ store, onPaySchedu
       </div>
 
       {/* ========================================================================= */}
-      {/* COMPANY FUND & LIQUIDITY HERO SECTION (Prominently Showcases Company Fund) */}
+      {/* COMPANY FUND & DAILY COLLECTIONS HERO SECTION (4 Interactive Cards)       */}
       {/* ========================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+        {/* Hero Card 0: Daily Collections (الواردات اليومية 00:00 - 23:59) */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setIsDailyModalOpen(true)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setIsDailyModalOpen(true);
+            }
+          }}
+          className="cursor-pointer bg-gradient-to-br from-amber-950/60 via-slate-900 to-slate-900 border-2 border-amber-500/40 hover:border-amber-400 p-6 rounded-3xl shadow-xl transition-all hover:-translate-y-1 group relative overflow-hidden"
+        >
+          <div className="flex items-center justify-between border-b border-amber-500/20 pb-3">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/40 shadow-md shrink-0">
+                <CalendarCheck className="w-6 h-6" />
+              </div>
+              <div>
+                <span className="text-[10px] text-amber-400 font-bold block uppercase tracking-wider">
+                  تحصيل اليوم (00:00 – 23:59)
+                </span>
+                <h3 className="font-extrabold text-white text-base group-hover:text-amber-300 transition-colors">
+                  الواردات اليومية
+                </h3>
+              </div>
+            </div>
+            <ArrowUpRight className="w-5 h-5 text-amber-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
+          </div>
+
+          <div className="pt-4 space-y-2">
+            <span className="text-xs text-slate-400 block">
+              إجمالي أقساط الزبائن المستلمة اليوم ({todayDateKey}):
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-black text-amber-300 font-mono tracking-tight">
+                <PrivacyMaskedAmount
+                  id="dash-hero-daily-collections"
+                  value={todayCollectionsSummary.totalAmountIQD}
+                  label="الواردات اليومية"
+                  size="md"
+                />
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 pt-1 flex items-center justify-between gap-2">
+              <span>
+                التحصيلات: <strong className="text-amber-300">{todayCollectionsSummary.count} وصل</strong>
+              </span>
+              <span className="text-amber-300/90 font-bold underline text-[11px] whitespace-nowrap">
+                كشف الجرد ⤹
+              </span>
+            </p>
+          </div>
+        </div>
+
         {/* Hero Card 1: Company Wallet Balance */}
         <div
           onClick={() => setActiveTab('funds')}
@@ -422,6 +508,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ store, onPaySchedu
           </div>
         </div>
       </div>
+
+      {/* Interactive Daily Collections Statement Modal */}
+      <DailyCollectionsModal
+        isOpen={isDailyModalOpen}
+        onClose={() => setIsDailyModalOpen(false)}
+        store={store}
+        todayDateKey={todayDateKey}
+      />
     </div>
   );
 };
