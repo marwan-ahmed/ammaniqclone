@@ -62,7 +62,22 @@ export async function POST(req: Request) {
       );
     }
 
-    const adminEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@ammaniqclone.com').toLowerCase().trim();
+    // Preserve active Super Admin identity across DB reset so admin is never locked out
+    const existingEmployees = await db.select().from(employees);
+    const existingAdmin = existingEmployees.find((e) => e.role === 'مدير النظام' || e.id === 'emp-1');
+    const savedAdminEmailRow = await db
+      .select()
+      .from(systemSettings)
+      .where(eq(systemSettings.key, 'admin_email'));
+    const adminEmail = (
+      existingAdmin?.email ||
+      savedAdminEmailRow[0]?.value ||
+      process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
+      'admin@ammaniqclone.com'
+    ).toLowerCase().trim();
+    const adminName = existingAdmin?.name || 'أحمد إياد';
+    const adminPhone = existingAdmin?.phone || '07705554433';
+    const adminUid = existingAdmin?.uid || null;
 
     const cleanCompany = await db.transaction(async (tx) => {
       // 1. Wiping tables in strict relational dependency order
@@ -116,15 +131,16 @@ export async function POST(req: Request) {
         totalCapitalDepositedIQD: '0.00'
       });
 
-      // 4. Re-seed clean Super Admin employee
+      // 4. Re-seed clean Super Admin employee preserving updated credentials
       await tx.insert(employees).values({
         id: 'emp-1',
-        name: 'أحمد إياد',
+        uid: adminUid,
+        name: adminName,
         role: 'مدير النظام',
-        phone: '07705554433',
+        phone: adminPhone,
         email: adminEmail,
-        nationalId: 'IQ-10029384',
-        salaryIQD: '1500000.00',
+        nationalId: existingAdmin?.nationalId || 'IQ-10029384',
+        salaryIQD: existingAdmin?.salaryIQD || '1500000.00',
         status: 'نشط',
         permissions: JSON.stringify([
           'DASHBOARD_VIEW', 'INVESTORS_MANAGE', 'BORROWERS_MANAGE',

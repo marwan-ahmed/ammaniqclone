@@ -32,7 +32,17 @@ import { ProtectedTabGate } from '@/components/common/ProtectedTabGate';
 import { WelcomeBanner3D } from '@/components/common/WelcomeBanner3D';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { logoutUser } from '@/services/auth';
+import {
+  applyAdminFirebaseUpdates,
+  logoutUser,
+  reauthenticateCurrentUser,
+} from '@/services/auth';
+import {
+  AdminAccountUpdatePayload,
+  isUserSuperAdmin,
+  PENDING_ADMIN_EMAIL_SETTING_KEY,
+} from '@/utils/adminAccount';
+import { AdminAccountUpdateResponse } from '@/components/common/AdminAccountSettingsCard';
 import { Employee, SYSTEM_PERMISSIONS, SYSTEM_ADMIN_EMPLOYEE, TrashItem, TrashEntityType } from '@/types/finance';
 import { ShieldAlert, UserCheck, Lock, X, Check, ArrowRight, UserCog, Key, Eye, EyeOff, AlertCircle, Trash2 } from 'lucide-react';
 import { formatNumber } from '@/utils/formatters';
@@ -143,6 +153,7 @@ export default function Home() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string>('emp-1');
+  const [pendingAdminEmail, setPendingAdminEmail] = useState<string | null>(null);
 
   // Current Logged-in Employee Object
   const currentEmployee = useMemo(() => {
@@ -152,7 +163,7 @@ export default function Home() {
 
     // A. If a user is logged in via Firebase Auth / Active Session
     if (userEmail || userUid) {
-      const isSuperAdminEmail = (adminEmailEnv && userEmail === adminEmailEnv) || userEmail === 'admin@ammaniqclone.com';
+      const superAdminMatched = isUserSuperAdmin(store.employees, userUid, userEmail, adminEmailEnv);
 
       // Find matching employee by UID or Email
       const matchedEmp = store.employees.find((e) => {
@@ -164,7 +175,7 @@ export default function Home() {
       });
 
       // 1. Super Admin
-      if (isSuperAdminEmail || matchedEmp?.role === 'مدير النظام') {
+      if (superAdminMatched || matchedEmp?.role === 'مدير النظام') {
         const adminEmp = matchedEmp || store.employees.find((e) => e.role === 'مدير النظام') || SYSTEM_ADMIN_EMPLOYEE;
         if (userUid && !adminEmp.uid) adminEmp.uid = userUid;
         return adminEmp;
@@ -209,7 +220,9 @@ export default function Home() {
         const matchedEmp = store.employees.find(
           (e) => (e.uid && (e.uid === user.uid || e.id === user.uid)) || e.email.toLowerCase().trim() === userEmail
         );
-        const isSuperAdmin = (adminEmailEnv && userEmail === adminEmailEnv) || userEmail === 'admin@ammaniqclone.com' || matchedEmp?.role === 'مدير النظام';
+        const isSuperAdmin =
+          isUserSuperAdmin(store.employees, user.uid, userEmail, adminEmailEnv) ||
+          matchedEmp?.role === 'مدير النظام';
 
         if (matchedEmp && !matchedEmp.uid) {
           matchedEmp.uid = user.uid;
@@ -249,6 +262,56 @@ export default function Home() {
     });
     return () => unsubscribe();
   }, [store.employees]);
+
+  // Auto-sync verified admin email in Neon DB once Firebase verifyBeforeUpdateEmail link is confirmed
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.email || !isLiveNeonConnected) return;
+    const tokenEmail = firebaseUser.email.toLowerCase().trim();
+    const adminRow = store.employees.find(
+      (e) =>
+        e.role === 'مدير النظام' &&
+        Boolean(e.uid && (e.uid === firebaseUser.uid || e.id === firebaseUser.uid))
+    );
+    if (!adminRow) return;
+    if (adminRow.email.toLowerCase().trim() === tokenEmail && !pendingAdminEmail) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        const res = await fetch('/api/admin/account', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ action: 'sync_verified_email' }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!cancelled && res.ok && json?.success && json.admin) {
+          setPendingAdminEmail(null);
+          setStore((prevStore) => {
+            const next: SimulationStore = Object.assign(
+              Object.create(SimulationStore.prototype),
+              prevStore
+            );
+            next.employees = prevStore.employees.map((e) =>
+              e.id === json.admin.id
+                ? { ...e, uid: json.admin.uid || e.uid, email: json.admin.email }
+                : e
+            );
+            return next;
+          });
+        }
+      } catch (syncErr) {
+        console.warn('Admin verified email auto-sync skipped:', syncErr);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, isLiveNeonConnected, store.employees, pendingAdminEmail]);
 
   // Permission Check Function
   const hasPermission = (permissionId: string) => {
@@ -814,6 +877,13 @@ export default function Home() {
           json.data.settings?.withdrawal_categories
         );
 
+        setPendingAdminEmail(
+          typeof json.data.settings?.[PENDING_ADMIN_EMAIL_SETTING_KEY] === 'string' &&
+            json.data.settings[PENDING_ADMIN_EMAIL_SETTING_KEY].trim()
+            ? json.data.settings[PENDING_ADMIN_EMAIL_SETTING_KEY].trim()
+            : null
+        );
+
         setStore(newStore);
       }
     } catch (err) {
@@ -883,6 +953,134 @@ export default function Home() {
       return { success: false, message: json?.message || 'تعذر حفظ بنود السحب المخصصة' };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ بنود السحب المخصصة';
+      return { success: false, message };
+    }
+  };
+
+  // Update Super Admin Account (Profile, Login Email & Password) with Dual Verification
+  const handleUpdateAdminAccount = async (
+    payload: AdminAccountUpdatePayload
+  ): Promise<AdminAccountUpdateResponse> => {
+    try {
+      // 1. Re-authenticate current Firebase Admin with current login password (zero mutations yet)
+      const reauth = await reauthenticateCurrentUser(payload.currentPassword);
+      if (!reauth.success || !reauth.idToken) {
+        return {
+          success: false,
+          message: reauth.error || 'تعذر التحقق من كلمة مرور الدخول الحالية.',
+        };
+      }
+
+      // 2. Server-side pre-check: verify ID token, Super Admin role, Admin Passcode & email uniqueness
+      const preCheckRes = await fetch('/api/admin/account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reauth.idToken}`,
+        },
+        body: JSON.stringify({
+          action: 'verify_passcode',
+          adminPasscode: payload.adminPasscode,
+          newEmail: payload.newEmail,
+        }),
+      });
+      const preCheckJson = await preCheckRes.json().catch(() => null);
+      if (!preCheckRes.ok || !preCheckJson?.success) {
+        return {
+          success: false,
+          message: preCheckJson?.message || 'فشل التحقق الأمني من الخادم.',
+        };
+      }
+
+      // 3. Apply verified credential updates in Firebase Auth
+      const fbUpdate = await applyAdminFirebaseUpdates({
+        displayName: payload.name,
+        newEmail: payload.newEmail,
+        newPassword: payload.newPassword,
+      });
+      if (!fbUpdate.success || !fbUpdate.idToken) {
+        return {
+          success: false,
+          message: fbUpdate.error || 'تعذر تحديث بيانات الدخول في Firebase.',
+        };
+      }
+
+      // 4. Persist updated Super Admin profile & synced/pending email atomically in Neon DB
+      const saveRes = await fetch('/api/admin/account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fbUpdate.idToken}`,
+        },
+        body: JSON.stringify({
+          action: 'update',
+          adminPasscode: payload.adminPasscode,
+          name: payload.name,
+          phone: payload.phone,
+          pendingEmail: fbUpdate.pendingEmail,
+        }),
+      });
+      const saveJson = await saveRes.json().catch(() => null);
+      if (!saveRes.ok || !saveJson?.success || !saveJson.admin) {
+        return {
+          success: false,
+          message:
+            saveJson?.message ||
+            'تم تحديث بيانات Firebase ولكن تعذر حفظ التغييرات في قاعدة البيانات. يرجى إعادة المحاولة.',
+        };
+      }
+
+      // 5. Update local client state immediately
+      const updatedAdmin = saveJson.admin as {
+        id: string;
+        uid: string | null;
+        name: string;
+        email: string;
+        phone: string;
+      };
+      setPendingAdminEmail(saveJson.pendingAdminEmail ?? null);
+      setStore((prevStore) => {
+        const next: SimulationStore = Object.assign(
+          Object.create(SimulationStore.prototype),
+          prevStore
+        );
+        next.employees = prevStore.employees.map((e) =>
+          e.id === updatedAdmin.id
+            ? {
+                ...e,
+                uid: updatedAdmin.uid || e.uid,
+                name: updatedAdmin.name,
+                email: updatedAdmin.email,
+                phone: updatedAdmin.phone,
+              }
+            : e
+        );
+        return next;
+      });
+
+      if (fbUpdate.emailVerificationPending && fbUpdate.pendingEmail) {
+        return {
+          success: true,
+          emailVerificationPending: true,
+          pendingAdminEmail: fbUpdate.pendingEmail,
+          message:
+            `تم حفظ بيانات المدير${fbUpdate.passwordUpdated ? ' وتغيير كلمة المرور' : ''} بنجاح. ` +
+            `ولإكمال تغيير البريد الإلكتروني، تم إرسال رابط تأكيد إلى (${fbUpdate.pendingEmail}) — افتح الرابط ثم سجّل الدخول بالبريد الجديد لتتم المزامنة تلقائياً.`,
+        };
+      }
+
+      const parts: string[] = ['بيانات الحساب'];
+      if (fbUpdate.emailUpdatedDirectly) parts.push('البريد الإلكتروني');
+      if (fbUpdate.passwordUpdated) parts.push('كلمة مرور الدخول');
+
+      return {
+        success: true,
+        emailVerificationPending: false,
+        pendingAdminEmail: null,
+        message: `تم تحديث ${parts.join(' و')} لحساب مدير النظام بنجاح في Firebase وقاعدة البيانات.`,
+      };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'حدث خطأ أثناء تحديث حساب المدير.';
       return { success: false, message };
     }
   };
@@ -2167,7 +2365,9 @@ export default function Home() {
     const matchedEmp = store.employees.find(
       (e) => (uid && (e.uid === uid || e.id === uid)) || e.email.toLowerCase().trim() === cleanEmail
     );
-    const isSuperAdmin = (adminEmailEnv && cleanEmail === adminEmailEnv) || matchedEmp?.role === 'مدير النظام';
+    const isSuperAdmin =
+      isUserSuperAdmin(store.employees, uid, cleanEmail, adminEmailEnv) ||
+      matchedEmp?.role === 'مدير النظام';
 
     if (matchedEmp && uid && !matchedEmp.uid) {
       matchedEmp.uid = uid;
@@ -2567,6 +2767,9 @@ export default function Home() {
                     onSaveCompanyProfile={handleSaveCompanyProfile}
                     withdrawalCategories={store.withdrawalCategories}
                     onSaveWithdrawalCategories={handleSaveWithdrawalCategories}
+                    currentEmployee={currentEmployee}
+                    pendingAdminEmail={pendingAdminEmail}
+                    onUpdateAdminAccount={handleUpdateAdminAccount}
                   />
                 )
               )}

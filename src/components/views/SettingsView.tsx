@@ -46,6 +46,12 @@ import { validateBackupData, BackupValidationResult } from '@/utils/backup';
 import { CompanyReportProfile, DEFAULT_COMPANY_REPORT_PROFILE } from '@/utils/printReportHeader';
 import { WithdrawalCategoryOption } from '@/utils/withdrawalCategories';
 import { WithdrawalCategoriesSettingsCard } from '@/components/common/WithdrawalCategoriesSettingsCard';
+import {
+  AdminAccountSettingsCard,
+  AdminAccountUpdateResponse,
+} from '@/components/common/AdminAccountSettingsCard';
+import { AdminAccountUpdatePayload } from '@/utils/adminAccount';
+import { Employee } from '@/types/finance';
 import { usePermissions } from '@/context/PermissionContext';
 
 interface SettingsViewProps {
@@ -63,6 +69,9 @@ interface SettingsViewProps {
   onSaveCompanyProfile?: (profile: CompanyReportProfile) => Promise<{ success: boolean; message: string }>;
   withdrawalCategories?: WithdrawalCategoryOption[];
   onSaveWithdrawalCategories?: (categories: WithdrawalCategoryOption[]) => Promise<{ success: boolean; message: string }>;
+  currentEmployee?: Employee;
+  pendingAdminEmail?: string | null;
+  onUpdateAdminAccount?: (payload: AdminAccountUpdatePayload) => Promise<AdminAccountUpdateResponse>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -79,7 +88,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   companyProfile,
   onSaveCompanyProfile,
   withdrawalCategories,
-  onSaveWithdrawalCategories
+  onSaveWithdrawalCategories,
+  currentEmployee,
+  pendingAdminEmail,
+  onUpdateAdminAccount
 }) => {
   const { hasPermission: contextHasPermission } = usePermissions();
   const hasPermission = propHasPermission || contextHasPermission;
@@ -693,6 +705,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Settings Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Super Admin Account Management Card */}
+        <AdminAccountSettingsCard
+          currentEmployee={currentEmployee}
+          pendingAdminEmail={pendingAdminEmail}
+          onUpdateAdminAccount={onUpdateAdminAccount}
+        />
+
         {/* Security Password Box */}
         <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 space-y-4 shadow-xl relative overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3.5">
