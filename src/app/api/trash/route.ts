@@ -2,14 +2,18 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { trashItems } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { NO_STORE_HEADERS, requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function GET(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['TRASH_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const list = await db.select().from(trashItems);
-    return NextResponse.json({ success: true, data: list });
+    return NextResponse.json({ success: true, data: list }, { headers: NO_STORE_HEADERS });
   } catch (error: any) {
     console.error('Error fetching trash items:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -18,6 +22,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req);
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       id,
@@ -66,6 +73,11 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['TRASH_PERMANENT_DELETE', 'TRASH_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json().catch(() => ({}));
     const { trashId, emptyAll, entityType } = body;
 

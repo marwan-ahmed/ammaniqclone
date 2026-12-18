@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Investor, InvestorLiabilitiesAudit, Wallet, InstallmentContract, InventoryItem } from '@/types/finance';
 import type { SimulationStore } from '@/services/simulation';
+import { authFetch } from '@/lib/authFetch';
 
 export const formatIQD = (amount: number | string): string => {
   if (amount === undefined || amount === null || amount === '') return '0';
@@ -214,7 +215,7 @@ export const DeleteInvestorModal: React.FC<DeleteInvestorModalProps> = ({
         }
       } else {
         // Fallback when rendered standalone without page-level handler
-        const res = await fetch('/api/investors', {
+        const res = await authFetch('/api/investors', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

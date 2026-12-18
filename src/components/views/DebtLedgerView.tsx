@@ -16,6 +16,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { SimulationStore } from '@/services/simulation';
+import { authFetch } from '@/lib/authFetch';
 import { formatNumber } from '@/utils/formatters';
 import {
   DebtorAccount,
@@ -93,7 +94,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock, hasPermi
   useEffect(() => {
     const fetchAccounts = async () => {
       try {
-        const res = await fetch('/api/direct-debts', { cache: 'no-store' });
+        const res = await authFetch('/api/direct-debts', { cache: 'no-store' });
         if (!res.ok) return;
         const json = (await res.json()) as { success?: boolean; data?: DebtorAccount[] };
         if (json.success && Array.isArray(json.data)) {
@@ -114,7 +115,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock, hasPermi
   const handleAddDebtor = async (debtorName: string, entries: DebtLedgerEntry[]) => {
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/direct-debts', {
+      const res = await authFetch('/api/direct-debts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ debtorName, entries }),
@@ -163,7 +164,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock, hasPermi
     });
 
     try {
-      const res = await fetch('/api/direct-debts', {
+      const res = await authFetch('/api/direct-debts', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, debtorName, entries }),
@@ -185,7 +186,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({ onLock, hasPermi
       return next;
     });
     try {
-      await fetch(`/api/direct-debts?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await authFetch(`/api/direct-debts?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       showToast(`تم حذف حساب المدين (${debtorName})`);
     } catch {
       showToast(`تم حذف حساب المدين (${debtorName}) محلياً`);

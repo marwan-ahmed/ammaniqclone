@@ -9,12 +9,16 @@ import {
   investors
 } from '@/db/schema';
 import { eq, and, gte, lt, ne } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(request: Request) {
   try {
+    const authResult = await requireApiAuth(request, { requiredPermissions: ['INSTALLMENTS_PAY'] });
+    if (!authResult.ok) return authResult.response;
+
     const { scheduleId, paidAmountIQD, paidDate } = await request.json();
 
     if (!scheduleId) {

@@ -8,19 +8,26 @@ import {
   serializeDebtorAccountForDb,
   DebtLedgerEntry,
 } from '@/utils/debtLedger';
+import { NO_STORE_HEADERS, requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['DEBT_LEDGER_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const rows = await db.select().from(directDebts).orderBy(desc(directDebts.createdAt));
     const accounts = rows.map((row) => parseDebtorAccountFromDbRow(row));
 
-    return NextResponse.json({
-      success: true,
-      data: accounts,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: accounts,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'تعذر جلب بيانات دفتر الديون';
     console.error('Error fetching standalone debt ledger:', error);
@@ -30,6 +37,9 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['DEBT_LEDGER_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const body = (await req.json()) as {
       debtorName?: string;
       entries?: Partial<DebtLedgerEntry>[];
@@ -111,6 +121,9 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['DEBT_LEDGER_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const body = (await req.json()) as {
       id?: string;
       debtorName?: string;
@@ -166,6 +179,9 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['DEBT_LEDGER_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id')?.trim() || '';
     if (!id) {

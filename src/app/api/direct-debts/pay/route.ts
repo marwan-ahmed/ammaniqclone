@@ -2,12 +2,16 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { directDebtSchedules, wallets, directDebts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['DEBT_LEDGER_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const { scheduleId, paidAmountIQD, paidDate } = await req.json();
 
     if (!scheduleId) {

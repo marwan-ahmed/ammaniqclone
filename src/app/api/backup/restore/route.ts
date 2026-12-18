@@ -19,6 +19,7 @@ import {
   systemSettings
 } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 import { validateBackupData, sanitizeRowDates } from '@/utils/backup';
 
 export const dynamic = 'force-dynamic';
@@ -26,6 +27,9 @@ export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requireSuperAdmin: true });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json().catch(() => ({}));
     const { adminPasscode, backupData } = body;
 

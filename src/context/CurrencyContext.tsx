@@ -12,6 +12,9 @@ import {
   convertUSDtoIQD as convertUSDtoIQDUtil,
   formatDualCurrencyAmounts,
 } from '@/utils/formatters';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { authFetch } from '@/lib/authFetch';
 
 const CurrencyContext = createContext<CurrencyContextType | null>(null);
 
@@ -68,12 +71,12 @@ export const CurrencyProvider: React.FC<CurrencyProviderProps> = ({
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  // Fetch latest settings from server on mount
+  // Fetch latest settings from server only after Firebase Auth sign-in
   useEffect(() => {
     let isMounted = true;
     async function fetchServerSettings() {
       try {
-        const res = await fetch('/api/settings');
+        const res = await authFetch('/api/settings');
         if (!res.ok) return;
         const data = await res.json();
         if (data.success && data.settings && isMounted) {
@@ -94,9 +97,14 @@ export const CurrencyProvider: React.FC<CurrencyProviderProps> = ({
       }
     }
 
-    fetchServerSettings();
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        fetchServerSettings();
+      }
+    });
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, []);
 
@@ -133,7 +141,7 @@ export const CurrencyProvider: React.FC<CurrencyProviderProps> = ({
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -6,6 +6,7 @@ import {
   evaluateDepositAdjustment,
   refreshAutoDepositDescription,
 } from '@/utils/depositAdjustment';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -15,6 +16,11 @@ const isUuid = (val?: string) =>
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['FUNDS_MANAGE', 'INVESTORS_MANAGE', 'COMPANY_FUND_WITHDRAW', 'COMPANY_FUND_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const { walletId, amountIQD, notes, date } = body;
 
@@ -179,6 +185,11 @@ async function verifyAdminPasscode(inputPasscode: unknown): Promise<boolean> {
 
 export async function PUT(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['FUNDS_MANAGE', 'INVESTORS_MANAGE', 'COMPANY_FUND_WITHDRAW', 'COMPANY_FUND_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = (await req.json().catch(() => ({}))) as {
       transactionId?: string;
       newAmountIQD?: number | string;

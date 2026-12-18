@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { eq, and, gt } from 'drizzle-orm';
 import {
+  employeeHasAnyPermission,
+  NO_STORE_HEADERS,
+  requireApiAuth,
+} from '@/lib/apiAuthGuard';
+import {
   companies,
   investors,
   investorContracts,
@@ -25,6 +30,9 @@ export const revalidate = 0;
 
 export async function GET(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { allowBootstrapAdmin: true });
+    if (!authResult.ok) return authResult.response;
+
     // Auto-heal legacy inventory items where quantity > 0 but status was incorrectly saved as FULLY_FINANCED
     try {
       await db
@@ -148,41 +156,64 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        companies: allCompanies,
-        investors: allInvestors,
-        investorContracts: allInvestorContracts,
-        wallets: allWallets,
-        inventory: allInventory,
-        borrowers: allBorrowers,
-        contracts: allContracts,
-        schedules: allSchedules,
-        transactions: allTransactions,
-        expenses: allExpenses,
-        revenues: allRevenues,
-        employees: allEmployees,
-        directDebts: allDirectDebts,
-        directSchedules: allDirectDebtSchedules,
-        trashItems: allTrashItems,
-        adminPasscode: adminPasscode,
-        resetPasscode: resetPasscode,
-        privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
-        privacyAutoHideSeconds: settingsMap['privacy_auto_hide_seconds'] !== undefined && settingsMap['privacy_auto_hide_seconds'] !== null
-          ? Number(settingsMap['privacy_auto_hide_seconds'])
-          : 30,
-        settings: {
-          adminPasscode,
-          resetPasscode,
+    const canReadAdminPasscode = employeeHasAnyPermission(authResult.employee, [
+      'SETTINGS_MANAGE',
+      'DEBT_LEDGER_MANAGE',
+    ]);
+    const canReadResetPasscode = employeeHasAnyPermission(authResult.employee, [
+      'SETTINGS_MANAGE',
+    ]);
+
+    const safeSettingsMap: Record<string, string> = { ...settingsMap };
+    if (!canReadAdminPasscode) {
+      delete safeSettingsMap['admin_passcode'];
+    }
+    if (!canReadResetPasscode) {
+      delete safeSettingsMap['reset_passcode'];
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          companies: allCompanies,
+          investors: allInvestors,
+          investorContracts: allInvestorContracts,
+          wallets: allWallets,
+          inventory: allInventory,
+          borrowers: allBorrowers,
+          contracts: allContracts,
+          schedules: allSchedules,
+          transactions: allTransactions,
+          expenses: allExpenses,
+          revenues: allRevenues,
+          employees: allEmployees,
+          directDebts: allDirectDebts,
+          directSchedules: allDirectDebtSchedules,
+          trashItems: allTrashItems,
+          ...(canReadAdminPasscode ? { adminPasscode } : {}),
+          ...(canReadResetPasscode ? { resetPasscode } : {}),
           privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
-          privacyAutoHideSeconds: settingsMap['privacy_auto_hide_seconds'] !== undefined && settingsMap['privacy_auto_hide_seconds'] !== null
-            ? Number(settingsMap['privacy_auto_hide_seconds'])
-            : 30,
-          ...settingsMap
-        }
+          privacyAutoHideSeconds:
+            settingsMap['privacy_auto_hide_seconds'] !== undefined &&
+            settingsMap['privacy_auto_hide_seconds'] !== null
+              ? Number(settingsMap['privacy_auto_hide_seconds'])
+              : 30,
+          settings: {
+            ...(canReadAdminPasscode ? { adminPasscode } : {}),
+            ...(canReadResetPasscode ? { resetPasscode } : {}),
+            privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
+            privacyAutoHideSeconds:
+              settingsMap['privacy_auto_hide_seconds'] !== undefined &&
+              settingsMap['privacy_auto_hide_seconds'] !== null
+                ? Number(settingsMap['privacy_auto_hide_seconds'])
+                : 30,
+            ...safeSettingsMap,
+          },
+        },
       },
-    });
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: any) {
     console.error('Error in dashboard GET handler:', error);
     return NextResponse.json(

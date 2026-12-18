@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { systemSettings } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import {
+  employeeHasAnyPermission,
+  NO_STORE_HEADERS,
+  requireApiAuth,
+} from '@/lib/apiAuthGuard';
 import { normalizeCompanyReportProfile } from '@/utils/printReportHeader';
 import {
   normalizeWithdrawalCategories,
@@ -13,6 +18,9 @@ export const revalidate = 0;
 
 export async function GET(req: Request) {
   try {
+    const authResult = await requireApiAuth(req);
+    if (!authResult.ok) return authResult.response;
+
     const rows = await db.select().from(systemSettings);
     
     // Map key-value pairs into a clean dictionary
@@ -45,43 +53,68 @@ export async function GET(req: Request) {
       managerName: settingsDict['manager_name'],
     });
 
-    return NextResponse.json({
-      success: true,
-      settings: {
-        adminPasscode: settingsDict['admin_passcode'] || '2026',
-        resetPasscode: settingsDict['reset_passcode'] || settingsDict['admin_passcode'] || '2026',
-        privacyPasscode: settingsDict['privacy_passcode'] || settingsDict['admin_passcode'] || '2026',
-        privacyAutoHideSeconds: settingsDict['privacy_auto_hide_seconds'] !== undefined ? Number(settingsDict['privacy_auto_hide_seconds']) : 30,
-        companyName: resolvedCompanyProfile.companyName,
-        companyAddress: resolvedCompanyProfile.companyAddress,
-        companyPhone: resolvedCompanyProfile.companyPhone,
-        companyActivity: resolvedCompanyProfile.companyActivity,
-        managerName: resolvedCompanyProfile.managerName,
-        defaultCity: settingsDict['default_city'] || 'سامراء',
-        usdExchangeRatePer100: settingsDict['usd_exchange_rate_per_100'] ? Number(settingsDict['usd_exchange_rate_per_100']) : 153000,
-        usdExchangeRateUpdatedAt: settingsDict['usd_exchange_rate_updated_at'] || '',
-        companyProfile: resolvedCompanyProfile,
-        withdrawalCategories: normalizeWithdrawalCategories(
-          settingsDict[WITHDRAWAL_CATEGORIES_SETTING_KEY]
-        ),
-        ...settingsDict
-      }
-    });
+    const canReadAdminPasscode = employeeHasAnyPermission(authResult.employee, [
+      'SETTINGS_MANAGE',
+      'DEBT_LEDGER_MANAGE',
+    ]);
+    const canReadResetPasscode = employeeHasAnyPermission(authResult.employee, [
+      'SETTINGS_MANAGE',
+    ]);
+    const safeSettingsDict: Record<string, string> = { ...settingsDict };
+    if (!canReadAdminPasscode) delete safeSettingsDict['admin_passcode'];
+    if (!canReadResetPasscode) delete safeSettingsDict['reset_passcode'];
+
+    return NextResponse.json(
+      {
+        success: true,
+        settings: {
+          ...(canReadAdminPasscode ? { adminPasscode: settingsDict['admin_passcode'] || '2026' } : {}),
+          ...(canReadResetPasscode
+            ? { resetPasscode: settingsDict['reset_passcode'] || settingsDict['admin_passcode'] || '2026' }
+            : {}),
+          privacyPasscode: settingsDict['privacy_passcode'] || settingsDict['admin_passcode'] || '2026',
+          privacyAutoHideSeconds:
+            settingsDict['privacy_auto_hide_seconds'] !== undefined
+              ? Number(settingsDict['privacy_auto_hide_seconds'])
+              : 30,
+          companyName: resolvedCompanyProfile.companyName,
+          companyAddress: resolvedCompanyProfile.companyAddress,
+          companyPhone: resolvedCompanyProfile.companyPhone,
+          companyActivity: resolvedCompanyProfile.companyActivity,
+          managerName: resolvedCompanyProfile.managerName,
+          defaultCity: settingsDict['default_city'] || 'سامراء',
+          usdExchangeRatePer100: settingsDict['usd_exchange_rate_per_100']
+            ? Number(settingsDict['usd_exchange_rate_per_100'])
+            : 153000,
+          usdExchangeRateUpdatedAt: settingsDict['usd_exchange_rate_updated_at'] || '',
+          companyProfile: resolvedCompanyProfile,
+          withdrawalCategories: normalizeWithdrawalCategories(
+            settingsDict[WITHDRAWAL_CATEGORIES_SETTING_KEY]
+          ),
+          ...safeSettingsDict,
+        },
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: any) {
     console.error('Error fetching settings:', error);
     return NextResponse.json(
       {
         success: false,
         message: 'تعذر جلب إعدادات النظام من قاعدة البيانات',
-        settings: { adminPasscode: '2026', resetPasscode: '2026', privacyPasscode: '2026', privacyAutoHideSeconds: 30 }
       },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
 
 export async function POST(request: Request) {
   try {
+    const authResult = await requireApiAuth(request, {
+      requiredPermissions: ['SETTINGS_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await request.json();
     const { key, value, adminPasscode, resetPasscode, privacyPasscode, autoHideSeconds, updatedBy = 'مدير النظام' } = body;
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { authFetch } from '@/lib/authFetch';
 import {
   FileText,
   Plus,
@@ -234,7 +235,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     setNumberingMsg(null);
 
     try {
-      const res = await fetch('/api/settings/reset-numbering', {
+      const res = await authFetch('/api/settings/reset-numbering', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ adminPasscode: cleanPass })
@@ -4071,7 +4072,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               throw new Error(result.message || 'تعذر حذف العقد المكتمل');
             }
           } else {
-            const res = await fetch('/api/contracts', {
+            const res = await authFetch('/api/contracts', {
               method: 'DELETE',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

@@ -17,12 +17,18 @@ import {
   systemSettings,
 } from '@/db/schema';
 import { findDuplicateMatches } from '@/utils/nameSimilarity';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['INVESTORS_MANAGE', 'REFERRALS_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       name,
@@ -186,6 +192,11 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['INVESTORS_MANAGE', 'REFERRALS_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       id,
@@ -369,6 +380,11 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['INVESTORS_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json().catch(() => ({}));
     const { investorId, passcode, deletedBy = 'مدير النظام' } = body;
 

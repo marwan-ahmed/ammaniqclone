@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { employees } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -11,9 +12,14 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { action } = body;
 
-    // 1. Register Employee (Pending Approval)
+    // 1. Register Employee (Pending Approval) — requires a valid Firebase ID Token of the newly created user
     if (action === 'register') {
-      const { uid, name, role, email, phone, nationalId } = body;
+      const authResult = await requireApiAuth(req, { allowUnlinkedFirebaseUser: true });
+      if (!authResult.ok) return authResult.response;
+
+      const { name, role, phone, nationalId } = body;
+      const uid = authResult.firebaseUser.uid;
+      const email = authResult.firebaseUser.email;
       if (!name || !email) {
         return NextResponse.json({ success: false, error: 'الاسم والبريد الإلكتروني مطلوبان' }, { status: 400 });
       }
@@ -54,6 +60,9 @@ export async function POST(req: Request) {
 
     // 2. Approve Employee & Grant Permissions
     if (action === 'approve') {
+      const authResult = await requireApiAuth(req, { requiredPermissions: ['EMPLOYEES_MANAGE'] });
+      if (!authResult.ok) return authResult.response;
+
       const { employeeId, permissions, salaryIQD } = body;
       if (!employeeId) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });
@@ -81,6 +90,9 @@ export async function POST(req: Request) {
 
     // 3. Reject Employee Registration
     if (action === 'reject') {
+      const authResult = await requireApiAuth(req, { requiredPermissions: ['EMPLOYEES_MANAGE'] });
+      if (!authResult.ok) return authResult.response;
+
       const { employeeId } = body;
       if (!employeeId) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });
@@ -96,6 +108,11 @@ export async function POST(req: Request) {
 
     // 4. Update Permissions Only
     if (action === 'update_permissions') {
+      const authResult = await requireApiAuth(req, {
+        requiredPermissions: ['PERMISSIONS_ASSIGN', 'EMPLOYEES_MANAGE'],
+      });
+      if (!authResult.ok) return authResult.response;
+
       const { employeeId, permissions } = body;
       if (!employeeId) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });

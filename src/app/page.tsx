@@ -31,6 +31,7 @@ import { ItemPrivacyPasscodeModal } from '@/components/common/ItemPrivacyPasscod
 import { ProtectedTabGate } from '@/components/common/ProtectedTabGate';
 import { WelcomeBanner3D } from '@/components/common/WelcomeBanner3D';
 import { auth } from '@/lib/firebase';
+import { authFetch } from '@/lib/authFetch';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import {
   applyAdminFirebaseUpdates,
@@ -279,7 +280,7 @@ export default function Home() {
     (async () => {
       try {
         const idToken = await firebaseUser.getIdToken();
-        const res = await fetch('/api/admin/account', {
+        const res = await authFetch('/api/admin/account', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -349,8 +350,14 @@ export default function Home() {
         console.warn('Initial session restore:', e);
       }
     }
-    fetchLiveData();
   }, []);
+
+  // Fetch live Neon DB data strictly after Firebase Auth confirms an active signed-in session
+  useEffect(() => {
+    if (isAuthenticated && firebaseUser && auth.currentUser) {
+      fetchLiveData();
+    }
+  }, [isAuthenticated, firebaseUser]);
 
   // 3D Welcome Banner Auto-Greeting & Storage Check
   useEffect(() => {
@@ -391,10 +398,16 @@ export default function Home() {
     setIsWelcomeBannerOpen(true);
   };
 
-  // Fetch Live Data from Neon DB API Route
+  // Fetch Live Data from Neon DB API Route (requires active Firebase session)
   const fetchLiveData = async () => {
     try {
-      const res = await fetch('/api/dashboard', {
+      if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+      }
+      if (!auth.currentUser) {
+        return;
+      }
+      const res = await authFetch('/api/dashboard', {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -894,7 +907,7 @@ export default function Home() {
   // Update Company Profile & Reports Header
   const handleSaveCompanyProfile = async (profileData: CompanyReportProfile): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -927,7 +940,7 @@ export default function Home() {
     categories: WithdrawalCategoryOption[]
   ): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -972,7 +985,7 @@ export default function Home() {
       }
 
       // 2. Server-side pre-check: verify ID token, Super Admin role, Admin Passcode & email uniqueness
-      const preCheckRes = await fetch('/api/admin/account', {
+      const preCheckRes = await authFetch('/api/admin/account', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1006,7 +1019,7 @@ export default function Home() {
       }
 
       // 4. Persist updated Super Admin profile & synced/pending email atomically in Neon DB
-      const saveRes = await fetch('/api/admin/account', {
+      const saveRes = await authFetch('/api/admin/account', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1088,7 +1101,7 @@ export default function Home() {
   // Change Admin Passcode & Persist to Neon DB
   const handleChangeAdminPasscode = async (newPasscode: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1124,7 +1137,7 @@ export default function Home() {
   // Change Reset Security Passcode & Persist to Neon DB
   const handleChangeResetPasscode = async (newPasscode: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1161,7 +1174,7 @@ export default function Home() {
   // Save Privacy Settings & Persist to Neon DB
   const handleSavePrivacySettings = async (newPasscode: string, newAutoHideSeconds: number): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1209,7 +1222,7 @@ export default function Home() {
     }
 
     try {
-      const res = await fetch('/api/installments/pay', {
+      const res = await authFetch('/api/installments/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scheduleId, paidAmountIQD: customPaidAmountIQD, paidDate }),
@@ -1240,7 +1253,7 @@ export default function Home() {
     }
 
     try {
-      const res = await fetch('/api/direct-debts/pay', {
+      const res = await authFetch('/api/direct-debts/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scheduleId, paidAmountIQD: customPaidAmountIQD, paidDate }),
@@ -1266,7 +1279,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/direct-debts', {
+      const res = await authFetch('/api/direct-debts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1294,7 +1307,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/investors', {
+      const res = await authFetch('/api/investors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1339,7 +1352,7 @@ export default function Home() {
     }
 
     try {
-      const res = await fetch('/api/investors', {
+      const res = await authFetch('/api/investors', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1371,7 +1384,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/borrowers', {
+      const res = await authFetch('/api/borrowers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1399,7 +1412,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/borrowers/guarantor', {
+      const res = await authFetch('/api/borrowers/guarantor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ borrowerId, guarantor }),
@@ -1440,7 +1453,7 @@ export default function Home() {
 
     // 2. Call backend DELETE API to persist in Neon DB and sync
     try {
-      const res = await fetch('/api/borrowers', {
+      const res = await authFetch('/api/borrowers', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ borrowerId }),
@@ -1484,7 +1497,7 @@ export default function Home() {
 
     // 2. Persist deletion in Neon DB and verify response strictly
     try {
-      const res = await fetch('/api/investors', {
+      const res = await authFetch('/api/investors', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1533,7 +1546,7 @@ export default function Home() {
     }
 
     try {
-      const res = await fetch('/api/contracts', {
+      const res = await authFetch('/api/contracts', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1576,7 +1589,7 @@ export default function Home() {
 
     // 2. Call backend PUT API to persist in Neon DB
     try {
-      const res = await fetch('/api/borrowers', {
+      const res = await authFetch('/api/borrowers', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: borrowerId, ...data }),
@@ -1604,7 +1617,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/deposits', {
+      const res = await authFetch('/api/deposits', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1637,7 +1650,7 @@ export default function Home() {
     passcode: string;
   }): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/deposits', {
+      const res = await authFetch('/api/deposits', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1668,7 +1681,7 @@ export default function Home() {
       const targetWallet = store.wallets.find(
         (w) => w.id === targetInvestor?.walletId || w.ownerId === targetInvestor?.id
       );
-      const res = await fetch('/api/withdrawals', {
+      const res = await authFetch('/api/withdrawals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1714,7 +1727,7 @@ export default function Home() {
 
     try {
       const companyWalletId = store.companyWallet?.id || 'wallet-company';
-      const res = await fetch('/api/withdrawals', {
+      const res = await authFetch('/api/withdrawals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1751,7 +1764,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/inventory', {
+      const res = await authFetch('/api/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1780,7 +1793,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/inventory', {
+      const res = await authFetch('/api/inventory', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1808,7 +1821,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch(`/api/inventory?id=${itemId}`, {
+      const res = await authFetch(`/api/inventory?id=${itemId}`, {
         method: 'DELETE',
       });
       const json = await res.json();
@@ -1838,7 +1851,7 @@ export default function Home() {
     if (localResult.success) setStore(newStore);
 
     try {
-      const res = await fetch('/api/contracts', {
+      const res = await authFetch('/api/contracts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1871,7 +1884,7 @@ export default function Home() {
     }
 
     try {
-      const res = await fetch('/api/expenses', {
+      const res = await authFetch('/api/expenses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -1922,7 +1935,7 @@ export default function Home() {
 
       if (exp) {
         try {
-          await fetch('/api/trash', {
+          await authFetch('/api/trash', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2003,7 +2016,7 @@ export default function Home() {
 
   const handleUpdateEmployeePermissions = async (empId: string, permissions: string[]) => {
     try {
-      await fetch('/api/employees', {
+      await authFetch('/api/employees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'update_permissions', employeeId: empId, permissions }),
@@ -2026,7 +2039,7 @@ export default function Home() {
   const handleDeleteEmployee = async (empId: string) => {
     const emp = store.employees.find(e => e.id === empId);
     try {
-      await fetch('/api/employees', {
+      await authFetch('/api/employees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reject', employeeId: empId }),
@@ -2046,7 +2059,7 @@ export default function Home() {
 
       if (emp) {
         try {
-          await fetch('/api/trash', {
+          await authFetch('/api/trash', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2071,7 +2084,7 @@ export default function Home() {
   // Trash Actions: Restore, Permanent Delete, Empty Bin
   const handleRestoreTrashItem = async (trashId: string) => {
     try {
-      const res = await fetch('/api/trash/restore', {
+      const res = await authFetch('/api/trash/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ trashId }),
@@ -2121,7 +2134,7 @@ export default function Home() {
 
   const handlePermanentDeleteTrashItem = async (trashId: string) => {
     try {
-      const res = await fetch('/api/trash', {
+      const res = await authFetch('/api/trash', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ trashId }),
@@ -2153,7 +2166,7 @@ export default function Home() {
 
   const handleEmptyTrash = async (entityType?: TrashEntityType) => {
     try {
-      const res = await fetch('/api/trash', {
+      const res = await authFetch('/api/trash', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ emptyAll: !entityType, entityType }),
@@ -2186,7 +2199,7 @@ export default function Home() {
   const handleApproveEmployee = async (empId: string) => {
     const emp = store.employees.find(e => e.id === empId);
     try {
-      await fetch('/api/employees', {
+      await authFetch('/api/employees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'approve', employeeId: empId, permissions: emp?.permissions }),
@@ -2208,7 +2221,7 @@ export default function Home() {
 
   const handleRejectEmployee = async (empId: string) => {
     try {
-      await fetch('/api/employees', {
+      await authFetch('/api/employees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'reject', employeeId: empId }),
@@ -2230,7 +2243,7 @@ export default function Home() {
 
   const handleRegisterEmployee = async (data: { uid?: string; name: string; role: any; email: string; phone: string }) => {
     try {
-      await fetch('/api/employees', {
+      await authFetch('/api/employees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'register', ...data }),
@@ -2290,7 +2303,7 @@ export default function Home() {
 
   const handleResetDatabase = async (passcode: string) => {
     try {
-      const res = await fetch('/api/database/reset', {
+      const res = await authFetch('/api/database/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2325,7 +2338,7 @@ export default function Home() {
 
   const handleResetNumberingCycle = async (passcode: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/settings/reset-numbering', {
+      const res = await authFetch('/api/settings/reset-numbering', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ adminPasscode: passcode }),

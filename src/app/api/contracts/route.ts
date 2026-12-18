@@ -10,12 +10,16 @@ import {
   systemSettings,
 } from '@/db/schema';
 import { eq, and, gte, lt, or } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['CONTRACTS_CREATE'] });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       borrowerId,
@@ -238,6 +242,11 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 export async function DELETE(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['CONTRACTS_CREATE', 'SETTINGS_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json().catch(() => ({}));
     const { contractId, passcode, deletedBy = 'مدير النظام' } = body;
 

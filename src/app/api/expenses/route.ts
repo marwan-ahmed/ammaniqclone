@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { wallets, expenses, ledgerTransactions } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -11,6 +12,11 @@ const isUuid = (val?: string) =>
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['EXPENSES_MANAGE', 'REVENUES_MANAGE', 'EXPENSES_DELETE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       title,

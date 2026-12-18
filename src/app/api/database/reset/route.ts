@@ -19,12 +19,16 @@ import {
   systemSettings
 } from '@/db/schema';
 import { eq, or } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requireSuperAdmin: true });
+    if (!authResult.ok) return authResult.response;
+
     const body = req ? await req.json().catch(() => ({})) : {};
     const { passcode, resetPasscode, adminPasscode, requestedBy = 'مدير النظام' } = body;
     const inputPass = String(passcode || resetPasscode || adminPasscode || '').trim();

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { authFetch } from '@/lib/authFetch';
 import {
   ListChecks,
   Plus,
@@ -137,7 +138,7 @@ const WithdrawalCategoriesEditor: React.FC<EditorProps> = ({
       if (onSaveCategories) {
         result = await onSaveCategories(sanitized);
       } else {
-        const res = await fetch('/api/settings', {
+        const res = await authFetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ withdrawalCategories: sanitized }),

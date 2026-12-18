@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { inventoryItems, wallets, ledgerTransactions, investors, installmentContracts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -11,6 +12,9 @@ const isUuid = (val?: string | null): boolean =>
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, { requiredPermissions: ['INVENTORY_MANAGE'] });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const {
       sku,
@@ -239,6 +243,11 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['INVENTORY_EDIT', 'INVENTORY_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const { id, name, category, quantity, unitCostIQD, targetSellingPriceIQD } = body;
 
@@ -353,6 +362,11 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: ['INVENTORY_DELETE', 'INVENTORY_MANAGE'],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const { searchParams } = new URL(req.url);
     let id = searchParams.get('id');
 

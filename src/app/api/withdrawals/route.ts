@@ -4,6 +4,7 @@ import { wallets, ledgerTransactions, installmentContracts, installmentSchedules
 import { eq, inArray, or } from 'drizzle-orm';
 import { computeInvestorProfitsBreakdown, validateInvestorProfitWithdrawal } from '@/utils/investorProfits';
 import { buildWithdrawalLedgerDescription } from '@/utils/withdrawalCategories';
+import { requireApiAuth } from '@/lib/apiAuthGuard';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -13,6 +14,18 @@ const isUuid = (val?: string) =>
 
 export async function POST(req: Request) {
   try {
+    const authResult = await requireApiAuth(req, {
+      requiredPermissions: [
+        'INVESTORS_WITHDRAW',
+        'COMPANY_FUND_WITHDRAW',
+        'FUNDS_MANAGE',
+        'INVESTORS_MANAGE',
+        'COMPANY_FUND_MANAGE',
+        'REFERRALS_MANAGE',
+      ],
+    });
+    if (!authResult.ok) return authResult.response;
+
     const body = await req.json();
     const { walletId, amountIQD, type, categoryLabel, notes, receiptNo, recipientName, date } = body;
     const cleanCategoryLabel =

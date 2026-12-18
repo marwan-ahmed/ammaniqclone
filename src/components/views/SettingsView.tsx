@@ -53,6 +53,7 @@ import {
 import { AdminAccountUpdatePayload } from '@/utils/adminAccount';
 import { Employee } from '@/types/finance';
 import { usePermissions } from '@/context/PermissionContext';
+import { authFetch } from '@/lib/authFetch';
 
 interface SettingsViewProps {
   adminPasscode?: string;
@@ -196,7 +197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           setNumberingMsg({ type: 'error', text: res.message || 'فشل تصفير دورة الترقيم' });
         }
       } else {
-        const res = await fetch('/api/settings/reset-numbering', {
+        const res = await authFetch('/api/settings/reset-numbering', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ adminPasscode: cleanPass })
@@ -246,7 +247,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           setProfileMsg({ type: 'error', text: res.message || 'تعذر حفظ بيانات الشركة' });
         }
       } else {
-        const res = await fetch('/api/settings', {
+        const res = await authFetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ companyProfile: payload })
@@ -528,7 +529,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsExportingBackup(true);
     setBackupToast(null);
     try {
-      const res = await fetch('/api/backup/export', {
+      const res = await authFetch('/api/backup/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ adminPasscode })
@@ -607,7 +608,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       if (autoBackupBeforeRestore) {
         try {
-          const exportRes = await fetch('/api/backup/export', {
+          const exportRes = await authFetch('/api/backup/export', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ adminPasscode })
@@ -629,7 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       }
 
-      const res = await fetch('/api/backup/restore', {
+      const res = await authFetch('/api/backup/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
