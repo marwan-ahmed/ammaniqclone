@@ -232,10 +232,10 @@ export async function POST(req: Request) {
       message: `تم شراء المادة "${result.newItem.name}" بنجاح وخصم مبلغ ${totalCostIQD.toLocaleString('en-US')} د.ع من ${result.ownerName}`,
       data: result.newItem,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error purchasing inventory in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تسجيل عملية شراء البضاعة' },
+      { success: false, error: 'تعذر تسجيل عملية شراء البضاعة' },
       { status: 500 }
     );
   }
@@ -351,10 +351,10 @@ export async function PUT(req: Request) {
       message: result.message,
       data: result.item,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error updating inventory in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تعديل بيانات المادة' },
+      { success: false, error: 'تعذر تعديل بيانات المادة' },
       { status: 500 }
     );
   }
@@ -455,10 +455,10 @@ export async function DELETE(req: Request) {
       success: true,
       message: `تم حذف المادة "${result.name}" واسترجاع قيمتها (${result.refundAmount.toLocaleString('en-US')} د.ع) بنجاح`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error deleting inventory in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر حذف المادة' },
+      { success: false, error: 'تعذر حذف المادة' },
       { status: 500 }
     );
   }

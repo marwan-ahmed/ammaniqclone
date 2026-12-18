@@ -181,10 +181,10 @@ export async function POST(req: Request) {
       message: `تم إضافة المستثمر ${result.investor.name} وإنشاء محفظة بقيمة ${Number(capitalAmount).toLocaleString('en-US')} د.ع بنجاح`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error creating investor in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر إضافة المستثمر' },
+      { success: false, error: 'تعذر إضافة المستثمر' },
       { status: 500 }
     );
   }
@@ -369,10 +369,10 @@ export async function PUT(req: Request) {
       message: `تم تحديث بيانات ونسب العمولة لـ "${result.name}" بنجاح`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error updating investor in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تحديث بيانات المستثمر أو الوسيط' },
+      { success: false, error: 'تعذر تحديث بيانات المستثمر أو الوسيط' },
       { status: 500 }
     );
   }
@@ -682,10 +682,10 @@ export async function DELETE(req: Request) {
       success: true,
       message: `تم التحقق من براءة الذمة وحذف المستثمر "${inv.name}"${cleanedDetails} ونقله لسلة المهملات بنجاح`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error deleting investor in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر حذف المستثمر' },
+      { success: false, error: 'تعذر حذف المستثمر' },
       { status: 500 }
     );
   }

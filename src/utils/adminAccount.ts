@@ -179,10 +179,11 @@ export function isUserSuperAdmin(
   const cleanEmail = normalizeEmail(userEmail);
   const cleanEnvEmail = normalizeEmail(envAdminEmail || 'admin@ammaniqclone.com');
 
-  const adminRows = allEmployees.filter((e) => e.role === 'مدير النظام');
+  const anyAdminRows = allEmployees.filter((e) => e.role === 'مدير النظام');
+  const activeAdminRows = anyAdminRows.filter((e) => e.status === 'نشط');
 
-  if (adminRows.length > 0) {
-    return adminRows.some((e) => {
+  if (anyAdminRows.length > 0) {
+    return activeAdminRows.some((e) => {
       const empUid = String(e.uid ?? '').trim();
       const empEmail = normalizeEmail(e.email);
       return (

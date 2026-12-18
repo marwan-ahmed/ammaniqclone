@@ -180,12 +180,12 @@ export async function POST(req: Request) {
       company: cleanCompany
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error resetting database in Neon PostgreSQL:', error);
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || 'تعذر تصفير قاعدة البيانات المركزية'
+        error: 'تعذر تصفير قاعدة البيانات المركزية'
       },
       { status: 500 }
     );

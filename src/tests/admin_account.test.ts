@@ -177,11 +177,25 @@ describe('Super Admin Account Management & Dual-Verification Security Suite', ()
       false
     );
 
-    // 4. Disabled admin row is denied
+    // 4. Disabled or pending admin row is denied on both server and client helpers
     const disabledAdmin = makeEmployee({ ...migratedAdmin, status: 'معطل' });
     assert.equal(
       resolveAuthorizedAdminRecord([disabledAdmin], 'firebase-admin-uid-1', 'new-admin@company.iq'),
       null
+    );
+    assert.equal(
+      isUserSuperAdmin([disabledAdmin], 'firebase-admin-uid-1', 'new-admin@company.iq'),
+      false
+    );
+
+    const pendingAdmin = makeEmployee({ ...migratedAdmin, status: 'بانتظار الموافقة' });
+    assert.equal(
+      resolveAuthorizedAdminRecord([pendingAdmin], 'firebase-admin-uid-1', 'new-admin@company.iq'),
+      null
+    );
+    assert.equal(
+      isUserSuperAdmin([pendingAdmin], 'firebase-admin-uid-1', 'new-admin@company.iq'),
+      false
     );
   });
 

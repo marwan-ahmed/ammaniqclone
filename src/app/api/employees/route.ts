@@ -3,6 +3,20 @@ import { db } from '@/db';
 import { employees } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { requireApiAuth } from '@/lib/apiAuthGuard';
+import { SYSTEM_PERMISSIONS } from '@/types/finance';
+
+const ALLOWED_SELF_REGISTER_ROLES = new Set([
+  'محاسب مالي',
+  'مسؤول مخزن',
+  'متابعة أقساط',
+  'استعلام ميداني',
+]);
+const VALID_PERMISSION_IDS = new Set(SYSTEM_PERMISSIONS.map((p) => p.id));
+
+function sanitizePermissions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id): id is string => typeof id === 'string' && VALID_PERMISSION_IDS.has(id)))];
+}
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -37,14 +51,18 @@ export async function POST(req: Request) {
       }
 
       const empId = uid || `emp-${Date.now()}`;
+      const requestedRole = typeof role === 'string' ? role.trim() : '';
+      const safeRole = ALLOWED_SELF_REGISTER_ROLES.has(requestedRole)
+        ? requestedRole
+        : 'محاسب مالي';
       const [newEmp] = await db.insert(employees).values({
         id: empId,
         uid: uid || null,
-        name: name.trim(),
-        role: role || 'محاسب مالي',
+        name: String(name).trim().slice(0, 120),
+        role: safeRole,
         email: email.toLowerCase().trim(),
-        phone: phone ? phone.trim() : '07700000000',
-        nationalId: nationalId ? nationalId.trim() : null,
+        phone: phone ? String(phone).trim().slice(0, 50) : '07700000000',
+        nationalId: nationalId ? String(nationalId).trim().slice(0, 50) : null,
         salaryIQD: '0.00',
         status: 'بانتظار الموافقة',
         permissions: '[]',
@@ -68,17 +86,30 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });
       }
 
-      const defaultPerms = permissions && permissions.length > 0
-        ? permissions
+      const [targetEmp] = await db.select().from(employees).where(eq(employees.id, String(employeeId))).limit(1);
+      if (!targetEmp) {
+        return NextResponse.json({ success: false, error: 'الموظف غير موجود' }, { status: 404 });
+      }
+      if (targetEmp.role === 'مدير النظام' || targetEmp.id === 'emp-1') {
+        return NextResponse.json({ success: false, error: 'لا يمكن تعديل حالة حساب مدير النظام من هذا المسار' }, { status: 403 });
+      }
+
+      const safePerms = sanitizePermissions(permissions);
+      const defaultPerms = safePerms.length > 0
+        ? safePerms
         : ['DASHBOARD_VIEW', 'FUNDS_MANAGE', 'EXPENSES_MANAGE', 'REVENUES_MANAGE', 'REPORTS_VIEW'];
+
+      const safeSalary = salaryIQD !== undefined && Number.isFinite(Number(salaryIQD)) && Number(salaryIQD) >= 0
+        ? String(Number(salaryIQD))
+        : '850000.00';
 
       const [updatedEmp] = await db.update(employees)
         .set({
           status: 'نشط',
           permissions: JSON.stringify(defaultPerms),
-          salaryIQD: salaryIQD ? String(salaryIQD) : '850000.00'
+          salaryIQD: safeSalary
         })
-        .where(eq(employees.id, employeeId))
+        .where(eq(employees.id, String(employeeId)))
         .returning();
 
       return NextResponse.json({
@@ -98,7 +129,12 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });
       }
 
-      await db.delete(employees).where(eq(employees.id, employeeId));
+      const [targetEmp] = await db.select().from(employees).where(eq(employees.id, String(employeeId))).limit(1);
+      if (targetEmp && (targetEmp.role === 'مدير النظام' || targetEmp.id === 'emp-1')) {
+        return NextResponse.json({ success: false, error: 'لا يمكن حذف حساب مدير النظام' }, { status: 403 });
+      }
+
+      await db.delete(employees).where(eq(employees.id, String(employeeId)));
 
       return NextResponse.json({
         success: true,
@@ -118,24 +154,33 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'معرف الموظف مطلوب' }, { status: 400 });
       }
 
+      const [targetEmp] = await db.select().from(employees).where(eq(employees.id, String(employeeId))).limit(1);
+      if (!targetEmp) {
+        return NextResponse.json({ success: false, error: 'الموظف غير موجود' }, { status: 404 });
+      }
+      if (targetEmp.role === 'مدير النظام' || targetEmp.id === 'emp-1') {
+        return NextResponse.json({ success: false, error: 'لا يمكن تعديل صلاحيات حساب مدير النظام' }, { status: 403 });
+      }
+
+      const safePerms = sanitizePermissions(permissions);
       const [updatedEmp] = await db.update(employees)
         .set({
-          permissions: JSON.stringify(permissions || [])
+          permissions: JSON.stringify(safePerms)
         })
-        .where(eq(employees.id, employeeId))
+        .where(eq(employees.id, String(employeeId)))
         .returning();
 
       return NextResponse.json({
         success: true,
-        message: `تم تحديث صلاحيات الموظف "${updatedEmp?.name || employeeId}" بنجاح (${permissions?.length || 0} صلاحية مخصصة)`,
+        message: `تم تحديث صلاحيات الموظف "${updatedEmp?.name || employeeId}" بنجاح (${safePerms.length} صلاحية مخصصة)`,
         employee: updatedEmp
       });
     }
 
     return NextResponse.json({ success: false, error: 'إجراء غير معروف' }, { status: 400 });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error in /api/employees route:', error);
-    return NextResponse.json({ success: false, error: error.message || 'خطأ في خادم الموظفين' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'حدث خطأ داخلي في خادم الموظفين' }, { status: 500 });
   }
 }

@@ -152,6 +152,23 @@ export async function POST(req: Request) {
         await tx.insert(employees).values(d.employees.map(sanitizeRowDates) as unknown as (typeof employees.$inferInsert)[]);
       }
 
+      // Preserve the active Super Admin's verified Firebase uid & email so restoring an older backup never locks them out
+      const activeAdminEmail = authResult.firebaseUser.email;
+      const activeAdminUid = authResult.firebaseUser.uid;
+      const restoredEmployees = await tx.select().from(employees);
+      const restoredAdmin = restoredEmployees.find((e) => e.role === 'مدير النظام' || e.id === 'emp-1');
+      if (restoredAdmin) {
+        const collision = restoredEmployees.find(
+          (e) => e.id !== restoredAdmin.id && e.email.toLowerCase().trim() === activeAdminEmail
+        );
+        if (!collision) {
+          await tx
+            .update(employees)
+            .set({ uid: activeAdminUid, email: activeAdminEmail, status: 'نشط', role: 'مدير النظام' })
+            .where(eq(employees.id, restoredAdmin.id));
+        }
+      }
+
       if (d.trashItems && d.trashItems.length > 0) {
         await tx.insert(trashItems).values(d.trashItems.map(sanitizeRowDates) as unknown as (typeof trashItems.$inferInsert)[]);
       }
@@ -176,11 +193,10 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Error restoring backup into Neon PostgreSQL:', error);
-    const errMessage = error instanceof Error ? error.message : 'حدث خطأ أثناء استعادة النسخة الاحتياطية في قاعدة البيانات';
     return NextResponse.json(
       {
         success: false,
-        message: errMessage
+        message: 'حدث خطأ داخلي أثناء استعادة النسخة الاحتياطية في قاعدة البيانات'
       },
       { status: 500 }
     );

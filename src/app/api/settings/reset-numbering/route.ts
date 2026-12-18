@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     if (!authResult.ok) return authResult.response;
 
     const body = await req.json();
-    const { adminPasscode, requestedBy = 'مدير النظام' } = body;
+    const { adminPasscode } = body;
 
     // 1. Fetch current admin passcode from systemSettings or default 2026
     const [passSetting] = await db
@@ -38,6 +38,7 @@ export async function POST(req: Request) {
     const now = new Date();
     const nowIso = now.toISOString();
 
+    const actorName = authResult.employee?.name || 'مدير النظام';
     // 2. Save numbering_reset_epoch into systemSettings
     await db
       .insert(systemSettings)
@@ -46,14 +47,14 @@ export async function POST(req: Request) {
         value: nowIso,
         description: 'تاريخ وتوقيت تصفير دورة أرقام العقود والوصولات لتبدأ من رقم 1 يدوياً بقرار الإدارة',
         updatedAt: now,
-        updatedBy: String(requestedBy),
+        updatedBy: actorName,
       })
       .onConflictDoUpdate({
         target: systemSettings.key,
         set: {
           value: nowIso,
           updatedAt: now,
-          updatedBy: String(requestedBy),
+          updatedBy: actorName,
         },
       });
 
@@ -62,12 +63,12 @@ export async function POST(req: Request) {
       message: 'تم تصفير دورة الترقيم بنجاح. ستبدأ العقود والفواتير والوصولات الجديدة من رقم (1)، مع بقاء كافة السجلات السابقة محفوظة بكامل بياناتها.',
       numberingResetEpoch: nowIso,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error resetting numbering cycle:', error);
     return NextResponse.json(
       {
         success: false,
-        message: error?.message || 'حدث خطأ في النظام أثناء تصفير دورة الترقيم',
+        message: 'حدث خطأ داخلي أثناء تصفير دورة الترقيم',
       },
       { status: 500 }
     );

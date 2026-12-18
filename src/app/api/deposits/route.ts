@@ -152,9 +152,8 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Error depositing capital:', error);
-    const message = error instanceof Error ? error.message : 'فشل تسجيل عملية الإيداع في قاعدة البيانات';
     return NextResponse.json(
-      { success: false, error: message },
+      { success: false, error: 'فشل تسجيل عملية الإيداع في قاعدة البيانات' },
       { status: 500 }
     );
   }

@@ -158,11 +158,10 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Error generating full backup export:', error);
-    const errMessage = error instanceof Error ? error.message : 'حدث خطأ أثناء تصدير النسخة الاحتياطية';
     return NextResponse.json(
       {
         success: false,
-        message: errMessage
+        message: 'حدث خطأ داخلي أثناء تصدير النسخة الاحتياطية'
       },
       { status: 500 }
     );

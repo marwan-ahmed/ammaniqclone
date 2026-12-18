@@ -445,10 +445,10 @@ export async function POST(request: Request) {
             : 'تم سداد القسط وتحديث السجلات المالية المركزية بنجاح!'),
       data: { scheduleId, transaction: newTx },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error processing live payment in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message },
+      { success: false, error: 'تعذر تسجيل تسديد القسط في قاعدة البيانات' },
       { status: 500 }
     );
   }

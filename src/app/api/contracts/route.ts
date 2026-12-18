@@ -229,10 +229,10 @@ export async function POST(req: Request) {
       message: `تم إنشاء عقد التقسيط رقم ${contractNumber} بنجاح للعميل ${borrower.name}`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error creating contract in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تسجيل عقد التقسيط' },
+      { success: false, error: 'تعذر تسجيل عقد التقسيط' },
       { status: 500 }
     );
   }
@@ -355,9 +355,8 @@ export async function DELETE(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Error deleting completed contract in Neon DB:', error);
-    const message = error instanceof Error ? error.message : 'تعذر حذف العقد المكتمل';
     return NextResponse.json(
-      { success: false, error: message },
+      { success: false, error: 'تعذر حذف العقد المكتمل' },
       { status: 500 }
     );
   }

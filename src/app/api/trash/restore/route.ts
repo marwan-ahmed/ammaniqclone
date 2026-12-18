@@ -55,8 +55,8 @@ export async function POST(req: Request) {
         originalData: parsedData
       }
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error restoring trash item:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر استعادة العنصر من سلة المهملات' }, { status: 500 });
   }
 }

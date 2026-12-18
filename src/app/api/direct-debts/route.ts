@@ -29,9 +29,8 @@ export async function GET(req: Request) {
       { headers: NO_STORE_HEADERS }
     );
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'تعذر جلب بيانات دفتر الديون';
     console.error('Error fetching standalone debt ledger:', error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر جلب بيانات دفتر الديون' }, { status: 500 });
   }
 }
 
@@ -113,9 +112,8 @@ export async function POST(req: Request) {
       data: savedAccount,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'تعذر حفظ حساب المدين';
     console.error('Error creating debtor account:', error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر حفظ حساب المدين' }, { status: 500 });
   }
 }
 
@@ -171,9 +169,8 @@ export async function PUT(req: Request) {
       data: parseDebtorAccountFromDbRow(updated),
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'تعذر تحديث سجل المدين';
     console.error('Error updating debtor account:', error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر تحديث سجل المدين' }, { status: 500 });
   }
 }
 
@@ -198,8 +195,7 @@ export async function DELETE(req: Request) {
       message: 'تم حذف حساب المدين من دفتر الديون بنجاح',
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'تعذر حذف سجل المدين';
     console.error('Error deleting debtor account:', error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر حذف سجل المدين' }, { status: 500 });
   }
 }

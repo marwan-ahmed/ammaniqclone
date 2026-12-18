@@ -149,7 +149,7 @@ describe('API Authentication, RBAC Guard & Zero-Public-Leak Security Suite', () 
     assert.deepEqual(bareFetchCalls, []);
   });
 
-  it('verifies dashboard and settings routes enforce no-store headers and strip passcodes for unprivileged users', () => {
+  it('verifies dashboard and settings routes enforce no-store headers, least-privilege filtering, and key allowlists', () => {
     const dashboardSrc = fs.readFileSync(
       path.join(process.cwd(), 'src/app/api/dashboard/route.ts'),
       'utf8'
@@ -157,6 +157,10 @@ describe('API Authentication, RBAC Guard & Zero-Public-Leak Security Suite', () 
     assert.ok(dashboardSrc.includes('NO_STORE_HEADERS'));
     assert.ok(dashboardSrc.includes('canReadAdminPasscode'));
     assert.ok(dashboardSrc.includes('canReadResetPasscode'));
+    assert.ok(dashboardSrc.includes('canReadPrivacyPasscode'));
+    assert.ok(dashboardSrc.includes('visibleEmployees'));
+    assert.ok(dashboardSrc.includes('canReadDirectDebts'));
+    assert.ok(dashboardSrc.includes('canReadTrash'));
 
     const settingsSrc = fs.readFileSync(
       path.join(process.cwd(), 'src/app/api/settings/route.ts'),
@@ -165,5 +169,47 @@ describe('API Authentication, RBAC Guard & Zero-Public-Leak Security Suite', () 
     assert.ok(settingsSrc.includes('NO_STORE_HEADERS'));
     assert.ok(settingsSrc.includes('canReadAdminPasscode'));
     assert.ok(settingsSrc.includes('canReadResetPasscode'));
+    assert.ok(settingsSrc.includes('canReadPrivacyPasscode'));
+    assert.ok(settingsSrc.includes('ALLOWED_DIRECT_SETTING_KEYS'));
+    assert.ok(settingsSrc.includes("targetKey === 'reset_passcode' && !authResult.employee?.isSuperAdmin"));
+  });
+
+  it('verifies employees mass-assignment defense, trash strict delete permission, ReferralsView XSS escaping, security headers, and backup admin preservation', () => {
+    const employeesSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/api/employees/route.ts'),
+      'utf8'
+    );
+    assert.ok(employeesSrc.includes('ALLOWED_SELF_REGISTER_ROLES'));
+    assert.ok(employeesSrc.includes('sanitizePermissions'));
+    assert.ok(employeesSrc.includes('لا يمكن حذف حساب مدير النظام'));
+
+    const trashSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/api/trash/route.ts'),
+      'utf8'
+    );
+    assert.ok(trashSrc.includes("requiredPermissions: ['TRASH_PERMANENT_DELETE']"));
+    assert.ok(trashSrc.includes('authResult.employee?.name'));
+
+    const referralsSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/views/ReferralsView.tsx'),
+      'utf8'
+    );
+    assert.ok(referralsSrc.includes('escapeReportHtml(inv.name)'));
+    assert.ok(referralsSrc.includes('escapeReportHtml(ref.name)'));
+    assert.ok(referralsSrc.includes("escapeReportHtml(profile.managerName || 'أحمد إياد')"));
+
+    const nextConfigSrc = fs.readFileSync(
+      path.join(process.cwd(), 'next.config.ts'),
+      'utf8'
+    );
+    assert.ok(nextConfigSrc.includes('X-Frame-Options'));
+    assert.ok(nextConfigSrc.includes('X-Content-Type-Options'));
+    assert.ok(nextConfigSrc.includes('Strict-Transport-Security'));
+
+    const restoreSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/api/backup/restore/route.ts'),
+      'utf8'
+    );
+    assert.ok(restoreSrc.includes('activeAdminUid'));
   });
 });

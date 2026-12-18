@@ -77,10 +77,10 @@ export async function POST(req: Request) {
       message: `تم تسجيل الزبون "${newBorrower.name}" وكفلائه بنجاح في قاعدة البيانات الحية`,
       data: newBorrower,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error creating borrower in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر إضافة الزبون' },
+      { success: false, error: 'تعذر إضافة الزبون' },
       { status: 500 }
     );
   }
@@ -129,10 +129,10 @@ export async function PUT(req: Request) {
       message: `تم تحديث بيانات الزبون بنجاح`,
       data: updatedBorrower,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error updating borrower in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تعديل بيانات الزبون' },
+      { success: false, error: 'تعذر تعديل بيانات الزبون' },
       { status: 500 }
     );
   }

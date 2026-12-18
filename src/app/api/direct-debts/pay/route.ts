@@ -100,10 +100,10 @@ export async function POST(req: Request) {
       success: true,
       message: 'تم تسديد قسط الدين المباشر بنجاح في قاعدة البيانات الحية للمنصة',
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error paying direct debt schedule in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر تسديد قسط الدين المباشر' },
+      { success: false, error: 'تعذر تسديد قسط الدين المباشر' },
       { status: 500 }
     );
   }

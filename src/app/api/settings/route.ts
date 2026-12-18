@@ -60,9 +60,14 @@ export async function GET(req: Request) {
     const canReadResetPasscode = employeeHasAnyPermission(authResult.employee, [
       'SETTINGS_MANAGE',
     ]);
+    const canReadPrivacyPasscode = employeeHasAnyPermission(authResult.employee, [
+      'PRIVACY_VIEW_SENSITIVE',
+      'SETTINGS_MANAGE',
+    ]);
     const safeSettingsDict: Record<string, string> = { ...settingsDict };
     if (!canReadAdminPasscode) delete safeSettingsDict['admin_passcode'];
     if (!canReadResetPasscode) delete safeSettingsDict['reset_passcode'];
+    if (!canReadPrivacyPasscode) delete safeSettingsDict['privacy_passcode'];
 
     return NextResponse.json(
       {
@@ -72,7 +77,9 @@ export async function GET(req: Request) {
           ...(canReadResetPasscode
             ? { resetPasscode: settingsDict['reset_passcode'] || settingsDict['admin_passcode'] || '2026' }
             : {}),
-          privacyPasscode: settingsDict['privacy_passcode'] || settingsDict['admin_passcode'] || '2026',
+          ...(canReadPrivacyPasscode
+            ? { privacyPasscode: settingsDict['privacy_passcode'] || settingsDict['admin_passcode'] || '2026' }
+            : {}),
           privacyAutoHideSeconds:
             settingsDict['privacy_auto_hide_seconds'] !== undefined
               ? Number(settingsDict['privacy_auto_hide_seconds'])
@@ -116,7 +123,9 @@ export async function POST(request: Request) {
     if (!authResult.ok) return authResult.response;
 
     const body = await request.json();
-    const { key, value, adminPasscode, resetPasscode, privacyPasscode, autoHideSeconds, updatedBy = 'مدير النظام' } = body;
+    const { key, value, adminPasscode, resetPasscode, privacyPasscode, autoHideSeconds } = body;
+    // Always derive actor name from verified server session, never trust client-supplied updatedBy
+    const updatedBy = authResult.employee?.name || 'مدير النظام';
 
     // Handle company profile update for reports and branding
     if (body.companyProfile && typeof body.companyProfile === 'object') {
@@ -324,7 +333,28 @@ export async function POST(request: Request) {
       });
     }
 
-    const targetKey = key || (resetPasscode ? 'reset_passcode' : 'admin_passcode');
+    const ALLOWED_DIRECT_SETTING_KEYS = new Set([
+      'admin_passcode',
+      'reset_passcode',
+      'privacy_passcode',
+      'privacy_auto_hide_seconds',
+      'default_city',
+    ]);
+    const targetKey = String(key || (resetPasscode ? 'reset_passcode' : 'admin_passcode')).trim();
+    if (!ALLOWED_DIRECT_SETTING_KEYS.has(targetKey)) {
+      return NextResponse.json(
+        { success: false, message: 'مفتاح الإعداد غير مسموح بتعديله عبر هذا المسار' },
+        { status: 403 }
+      );
+    }
+
+    if (targetKey === 'reset_passcode' && !authResult.employee?.isSuperAdmin) {
+      return NextResponse.json(
+        { success: false, message: 'تغيير رمز تصفير قاعدة البيانات محصور بمدير النظام فقط' },
+        { status: 403 }
+      );
+    }
+
     const targetValue = value !== undefined ? String(value) : (resetPasscode ? String(resetPasscode) : (adminPasscode ? String(adminPasscode) : ''));
 
     if (!targetValue || targetValue.trim().length < 4) {
@@ -334,7 +364,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const cleanValue = targetValue.trim();
+    const cleanValue = targetValue.trim().slice(0, 128);
 
     // Upsert into systemSettings
     await db
@@ -366,12 +396,12 @@ export async function POST(request: Request) {
       value: cleanValue,
       resetPasscode: targetKey === 'reset_passcode' ? cleanValue : undefined
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error updating settings in database:', error);
     return NextResponse.json(
       {
         success: false,
-        message: error?.message || 'تعذر حفظ كلمة السر في قاعدة البيانات'
+        message: 'تعذر حفظ الإعدادات في قاعدة البيانات'
       },
       { status: 500 }
     );

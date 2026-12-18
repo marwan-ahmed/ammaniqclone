@@ -163,6 +163,31 @@ export async function GET(req: Request) {
     const canReadResetPasscode = employeeHasAnyPermission(authResult.employee, [
       'SETTINGS_MANAGE',
     ]);
+    const canReadPrivacyPasscode = employeeHasAnyPermission(authResult.employee, [
+      'PRIVACY_VIEW_SENSITIVE',
+      'SETTINGS_MANAGE',
+    ]);
+    const canReadAllEmployees = employeeHasAnyPermission(authResult.employee, [
+      'EMPLOYEES_MANAGE',
+      'PERMISSIONS_ASSIGN',
+    ]);
+    const canReadDirectDebts = employeeHasAnyPermission(authResult.employee, [
+      'DEBT_LEDGER_MANAGE',
+    ]);
+    const canReadTrash = employeeHasAnyPermission(authResult.employee, [
+      'TRASH_MANAGE',
+      'TRASH_PERMANENT_DELETE',
+    ]);
+
+    const visibleEmployees = canReadAllEmployees
+      ? allEmployees
+      : allEmployees.filter(
+          (e) =>
+            authResult.employee &&
+            (e.id === authResult.employee.id ||
+              (e.uid && e.uid === authResult.firebaseUser.uid) ||
+              e.email.toLowerCase().trim() === authResult.firebaseUser.email)
+        );
 
     const safeSettingsMap: Record<string, string> = { ...settingsMap };
     if (!canReadAdminPasscode) {
@@ -170,6 +195,9 @@ export async function GET(req: Request) {
     }
     if (!canReadResetPasscode) {
       delete safeSettingsMap['reset_passcode'];
+    }
+    if (!canReadPrivacyPasscode) {
+      delete safeSettingsMap['privacy_passcode'];
     }
 
     return NextResponse.json(
@@ -187,13 +215,15 @@ export async function GET(req: Request) {
           transactions: allTransactions,
           expenses: allExpenses,
           revenues: allRevenues,
-          employees: allEmployees,
-          directDebts: allDirectDebts,
-          directSchedules: allDirectDebtSchedules,
-          trashItems: allTrashItems,
+          employees: visibleEmployees,
+          directDebts: canReadDirectDebts ? allDirectDebts : [],
+          directSchedules: canReadDirectDebts ? allDirectDebtSchedules : [],
+          trashItems: canReadTrash ? allTrashItems : [],
           ...(canReadAdminPasscode ? { adminPasscode } : {}),
           ...(canReadResetPasscode ? { resetPasscode } : {}),
-          privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
+          ...(canReadPrivacyPasscode
+            ? { privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode }
+            : {}),
           privacyAutoHideSeconds:
             settingsMap['privacy_auto_hide_seconds'] !== undefined &&
             settingsMap['privacy_auto_hide_seconds'] !== null
@@ -202,7 +232,9 @@ export async function GET(req: Request) {
           settings: {
             ...(canReadAdminPasscode ? { adminPasscode } : {}),
             ...(canReadResetPasscode ? { resetPasscode } : {}),
-            privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode,
+            ...(canReadPrivacyPasscode
+              ? { privacyPasscode: settingsMap['privacy_passcode'] || adminPasscode }
+              : {}),
             privacyAutoHideSeconds:
               settingsMap['privacy_auto_hide_seconds'] !== undefined &&
               settingsMap['privacy_auto_hide_seconds'] !== null
@@ -214,11 +246,11 @@ export async function GET(req: Request) {
       },
       { headers: NO_STORE_HEADERS }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error in dashboard GET handler:', error);
     return NextResponse.json(
-      { success: false, error: error.message },
-      { status: 500 }
+      { success: false, error: 'حدث خطأ داخلي أثناء جلب بيانات لوحة التحكم' },
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

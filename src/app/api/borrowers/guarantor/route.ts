@@ -57,10 +57,10 @@ export async function POST(req: Request) {
       message: `تم إضافة الكفيل "${guarantor.name}" بنجاح لملف الزبون "${borrower.name}"`,
       data: updatedBorrower,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error adding guarantor in Neon DB:', error);
     return NextResponse.json(
-      { success: false, error: error.message || 'تعذر إضافة الكفيل ماليّاً' },
+      { success: false, error: 'تعذر إضافة الكفيل ماليّاً' },
       { status: 500 }
     );
   }

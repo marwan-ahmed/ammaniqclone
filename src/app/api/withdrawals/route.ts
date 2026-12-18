@@ -252,10 +252,10 @@ export async function POST(req: Request) {
         transaction: txResult.transaction,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error withdrawing capital/profits:', error);
     return NextResponse.json(
-      { success: false, error: error?.message || 'فشل تسجيل عملية السحب في قاعدة البيانات' },
+      { success: false, error: 'فشل تسجيل عملية السحب في قاعدة البيانات' },
       { status: 500 }
     );
   }

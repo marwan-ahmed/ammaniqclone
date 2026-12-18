@@ -130,10 +130,10 @@ export async function POST(req: Request) {
       message: `تم تقييد المصروف بقيمة ${expenseAmount.toLocaleString('en-US')} د.ع وخصمه من ${wallet.ownerName} بنجاح`,
       data: result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error adding expense:', error);
     return NextResponse.json(
-      { success: false, error: error?.message || 'فشل تقييد المصروف في قاعدة البيانات' },
+      { success: false, error: 'فشل تقييد المصروف في قاعدة البيانات' },
       { status: 500 }
     );
   }

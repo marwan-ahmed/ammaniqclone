@@ -674,9 +674,9 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
               return `
                 <tr>
                   <td>${idx + 1}</td>
-                  <td><b>${ref.name}</b></td>
-                  <td>${ref.phone}</td>
-                  <td>${roleText}</td>
+                  <td><b>${escapeReportHtml(ref.name)}</b></td>
+                  <td>${escapeReportHtml(ref.phone)}</td>
+                  <td>${escapeReportHtml(roleText)}</td>
                   <td class="number">${formatNumber(ref.totalCapitalDeposited)} د.ع</td>
                   <td>${children.length} مستثمر</td>
                   <td class="number">${formatNumber(attractedCap)} د.ع</td>
@@ -705,11 +705,11 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
             ${referredInvestorsList.map((inv, idx) => `
               <tr>
                 <td>${idx + 1}</td>
-                <td><b>${inv.name}</b></td>
-                <td>${inv.phone}</td>
-                <td>${inv.referredByName || inv.contract?.referrerName || '—'}</td>
-                <td><b>${inv.contract?.referrerSharePercent || inv.referralSharePercent || 0}%</b></td>
-                <td>${inv.contract?.investorSharePercent}% / ${inv.contract?.companySharePercent}%</td>
+                <td><b>${escapeReportHtml(inv.name)}</b></td>
+                <td>${escapeReportHtml(inv.phone)}</td>
+                <td>${escapeReportHtml(inv.referredByName || inv.contract?.referrerName || '—')}</td>
+                <td><b>${escapeReportHtml(inv.contract?.referrerSharePercent || inv.referralSharePercent || 0)}%</b></td>
+                <td>${escapeReportHtml(inv.contract?.investorSharePercent ?? '')}% / ${escapeReportHtml(inv.contract?.companySharePercent ?? '')}%</td>
                 <td class="number">${formatNumber(inv.totalCapitalDeposited)} د.ع</td>
                 <td class="number">${formatNumber(inv.totalProfitsEarned)} د.ع</td>
               </tr>
@@ -735,12 +735,12 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
             ${allReferralTransactions.map((tx, idx) => `
               <tr>
                 <td>${idx + 1}</td>
-                <td>${tx.date}</td>
-                <td>${tx.referenceNo || 'سند عمولة'}</td>
-                <td><b>${tx.investorName || 'المحيل'}</b></td>
-                <td>${tx.investorName || '—'}</td>
-                <td>${tx.borrowerName || '—'}</td>
-                <td>${tx.toWalletName}</td>
+                <td>${escapeReportHtml(tx.date)}</td>
+                <td>${escapeReportHtml(tx.referenceNo || 'سند عمولة')}</td>
+                <td><b>${escapeReportHtml(tx.investorName || 'المحيل')}</b></td>
+                <td>${escapeReportHtml(tx.investorName || '—')}</td>
+                <td>${escapeReportHtml(tx.borrowerName || '—')}</td>
+                <td>${escapeReportHtml(tx.toWalletName)}</td>
                 <td class="number" style="color: #6d28d9;">+${formatNumber(tx.amountIQD)} د.ع</td>
               </tr>
             `).join('')}
@@ -934,8 +934,8 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
               return `
                 <tr>
                   <td style="text-align: center;">${i + 1}</td>
-                  <td><strong>${ref.name}</strong></td>
-                  <td class="number">${ref.phone}</td>
+                  <td><strong>${escapeReportHtml(ref.name)}</strong></td>
+                  <td class="number">${escapeReportHtml(ref.phone)}</td>
                   <td>
                     <span class="badge ${ref.isReferralPartner ? 'badge-purple' : 'badge-blue'}">
                       ${ref.isReferralPartner ? 'شريك إحالة' : 'مستثمر ومحيل'}
@@ -968,9 +968,9 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
             ${referredInvestorsList.map((inv, i) => `
               <tr>
                 <td style="text-align: center;">${i + 1}</td>
-                <td><strong>${inv.name}</strong></td>
-                <td>${inv.referredByName || inv.contract?.referrerName || '—'}</td>
-                <td><span class="badge badge-purple">${inv.contract?.referrerSharePercent || inv.referralSharePercent || 0}% من أرباح الشركة</span></td>
+                <td><strong>${escapeReportHtml(inv.name)}</strong></td>
+                <td>${escapeReportHtml(inv.referredByName || inv.contract?.referrerName || '—')}</td>
+                <td><span class="badge badge-purple">${escapeReportHtml(inv.contract?.referrerSharePercent || inv.referralSharePercent || 0)}% من أرباح الشركة</span></td>
                 <td class="number">${formatNumber(inv.totalCapitalDeposited)} د.ع</td>
                 <td class="number">${formatNumber(inv.totalProfitsEarned)} د.ع</td>
                 <td class="number">${formatNumber(inv.availableLiquidity)} د.ع</td>
@@ -989,7 +989,7 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
             <div class="sig-line"></div>
           </div>
           <div class="sig-box">
-            <div>مصادقة المدير التنفيذي (${profile.managerName || 'أحمد إياد'})</div>
+            <div>مصادقة المدير التنفيذي (${escapeReportHtml(profile.managerName || 'أحمد إياد')})</div>
             <div class="sig-line"></div>
           </div>
         </div>

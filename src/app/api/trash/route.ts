@@ -14,9 +14,9 @@ export async function GET(req: Request) {
 
     const list = await db.select().from(trashItems);
     return NextResponse.json({ success: true, data: list }, { headers: NO_STORE_HEADERS });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error fetching trash items:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر جلب عناصر سلة المهملات' }, { status: 500 });
   }
 }
 
@@ -34,7 +34,6 @@ export async function POST(req: Request) {
       subtitle,
       category,
       amountIQD,
-      deletedBy,
       originalData,
       notes
     } = body;
@@ -55,7 +54,7 @@ export async function POST(req: Request) {
       subtitle: subtitle || null,
       category: category || 'عام',
       amountIQD: amountIQD !== undefined ? String(amountIQD) : null,
-      deletedBy: deletedBy || 'مدير النظام',
+      deletedBy: authResult.employee?.name || 'مدير النظام',
       originalData: typeof originalData === 'string' ? originalData : JSON.stringify(originalData),
       notes: notes || null
     }).returning();
@@ -65,16 +64,16 @@ export async function POST(req: Request) {
       message: `تم نقل "${title}" إلى سلة المهملات بنجاح`,
       data: inserted
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error adding item to trash:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر نقل العنصر إلى سلة المهملات' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: Request) {
   try {
     const authResult = await requireApiAuth(req, {
-      requiredPermissions: ['TRASH_PERMANENT_DELETE', 'TRASH_MANAGE'],
+      requiredPermissions: ['TRASH_PERMANENT_DELETE'],
     });
     if (!authResult.ok) return authResult.response;
 
@@ -112,8 +111,8 @@ export async function DELETE(req: Request) {
       { success: false, error: 'يرجى تحديد العنصر أو اختيار تفريغ السلة' },
       { status: 400 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error emptying trash:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'تعذر تفريغ سلة المهملات' }, { status: 500 });
   }
 }
